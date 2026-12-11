@@ -1,5 +1,7 @@
 """English-language Streamlit application for ConcertHub."""
 
+import base64
+from html import escape
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -31,6 +33,7 @@ from app.services.auth import (
 )
 from app.services.tickets import decode_qr_image
 from app.views.arena import render_arena_seat_picker
+from app.views.home import render_home
 from app.views.tickets import render_ticket_cards
 
 st.set_page_config(
@@ -39,63 +42,10 @@ st.set_page_config(
     layout="wide",
 )
 
-st.markdown(
-    """
-    <style>
-    .stApp { background: #f5f6fb; color: #111827; }
-    [data-testid="stSidebar"] { background: #111827; }
-    [data-testid="stSidebar"] * { color: #f8fafc; }
-    [data-testid="stSidebar"] input,
-    [data-testid="stSidebar"] textarea {
-        background: #ffffff !important;
-        color: #111827 !important;
-        border: 1px solid #64748b !important;
-    }
-    [data-testid="stSidebar"] input::placeholder,
-    [data-testid="stSidebar"] textarea::placeholder { color: #475569 !important; }
-    [data-testid="stSidebar"] input:focus,
-    [data-testid="stSidebar"] textarea:focus {
-        border-color: #fbbf24 !important;
-        box-shadow: 0 0 0 2px #fbbf24 !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stTextInput"] button {
-        background: #ffffff !important;
-        color: #1f2937 !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stTextInput"] button svg {
-        fill: #1f2937 !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] *,
-    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-        color: #f8fafc !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stForm"] button {
-        background: #6d28d9 !important;
-        border: 1px solid #c4b5fd !important;
-        color: #ffffff !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stForm"] button p {
-        color: #ffffff !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stForm"] button:hover {
-        background: #5b21b6 !important;
-    }
-    .stApp button[kind="primary"] {
-        background: #5b21b6 !important;
-        border-color: #5b21b6 !important;
-        color: #ffffff !important;
-    }
-    .stApp button[kind="primary"] p { color: #ffffff !important; }
-    .stApp [data-testid="stWidgetLabel"] { color: #172554 !important; }
-    .concert-card {
-        background: white; border: 1px solid #e6e8f0; border-radius: 14px;
-        padding: 1.1rem; margin-bottom: .7rem;
-    }
-    .brand { color: #5b36c7; font-weight: 800; letter-spacing: .03em; }
-    </style>
-    """,
-    unsafe_allow_html=True,
+THEME_CSS = (Path(__file__).resolve().parent / "assets" / "theme.css").read_text(
+    encoding="utf-8"
 )
+st.markdown(f"<style>{THEME_CSS}</style>", unsafe_allow_html=True)
 
 
 def _show_error(error: Exception) -> None:
@@ -175,38 +125,41 @@ def _reservation_countdown(order_id: str, email: str) -> None:
 
 
 def _guest_discovery() -> None:
-    st.title("Discover concerts")
-    st.caption("Browse real inventory from the ConcertHub MySQL database.")
     try:
         concerts = booking.list_public_concerts()
     except Exception as error:
         _show_error(error)
         return
-    if not concerts:
-        st.info("No concerts are available yet.")
+    clicked_concert_id = render_home(concerts)
+    if clicked_concert_id is not None:
+        st.session_state["selected_concert_id"] = clicked_concert_id
+
+    concerts_by_id = {int(row["concert_id"]): row for row in concerts}
+    selected_id = st.session_state.get("selected_concert_id")
+    if selected_id not in concerts_by_id:
+        st.session_state.pop("selected_concert_id", None)
+        selected_id = None
+    if selected_id is None:
+        _checkout_panel()
         return
 
-    sale_concerts = [concert for concert in concerts if concert["status"] == "ON_SALE"]
-    for concert in concerts:
-        with st.container(border=True):
-            st.markdown(f"### {concert['title']}")
-            st.write(concert["description"] or "Live music, reserved for you.")
-            left, middle, right = st.columns(3)
-            left.write(f"**Event:** {concert['event_datetime']}")
-            middle.write(f"**Status:** {concert['status']}")
-            right.write(f"**Maximum per order:** {concert['max_seats_per_order']}")
-
-    if not sale_concerts:
-        st.info("There are currently no concerts on sale.")
-        return
-
-    concert_by_id = {row["concert_id"]: row for row in sale_concerts}
-    concert_id = st.selectbox(
-        "Concert", list(concert_by_id),
-        format_func=lambda key: concert_by_id[key]["title"],
+    concert = concerts_by_id[selected_id]
+    st.markdown(
+        f"""
+        <div class="home-section-heading">
+          <div>
+            <h2>{escape(str(concert['title']))}</h2>
+            <p>Select your seats for this live event.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
+    if st.button("← Back to upcoming concerts", key="back-to-concerts"):
+        st.session_state.pop("selected_concert_id", None)
+        st.rerun()
     try:
-        seats = booking.seat_status(concert_id)
+        seats = booking.seat_status(selected_id)
     except Exception as error:
         _show_error(error)
         return
@@ -215,20 +168,20 @@ def _guest_discovery() -> None:
         return
     selected_ids = render_arena_seat_picker(
         seats,
-        concert_id,
-        int(concert_by_id[concert_id]["max_seats_per_order"]),
+        selected_id,
+        int(concert["max_seats_per_order"]),
     )
     with st.form("reserve_seats"):
         customer_name = st.text_input(
-            "Full name", key=f"reservation-name-{concert_id}"
+            "Full name", key=f"reservation-name-{selected_id}"
         )
         customer_email = st.text_input(
-            "Email address", key=f"reservation-email-{concert_id}"
+            "Email address", key=f"reservation-email-{selected_id}"
         )
         customer_phone = st.text_input(
             "Phone number",
             placeholder="+905551234567",
-            key=f"reservation-phone-{concert_id}",
+            key=f"reservation-phone-{selected_id}",
         )
         submitted = st.form_submit_button(
             "Reserve selected seats",
@@ -238,7 +191,7 @@ def _guest_discovery() -> None:
     if submitted:
         try:
             order_id = booking.reserve_seats(
-                concert_id, selected_ids, customer_name, customer_email, customer_phone
+                selected_id, selected_ids, customer_name, customer_email, customer_phone
             )
             st.session_state.pending_order = {
                 "order_id": order_id,
@@ -912,8 +865,6 @@ def _database_diagnostics(actor: Actor) -> None:
         )
 
 
-st.sidebar.markdown("<div class='brand'>🎵 ConcertHub</div>", unsafe_allow_html=True)
-st.sidebar.caption("Smart concert ticketing")
 actor = _actor()
 if actor:
     st.sidebar.success(f"{actor.full_name} · {actor.role}")
@@ -922,6 +873,7 @@ if actor:
         st.rerun()
 else:
     _login_panel()
+st.sidebar.caption("Staff access is role-restricted.")
 
 pages = ["Concert discovery", "Find my order"]
 if actor is None:
@@ -932,7 +884,43 @@ elif actor.role == "FINANCE":
     pages.append("Finance portal")
 elif actor.role == "GATE_STAFF":
     pages.append("Gate staff portal")
-page = st.sidebar.radio("Navigation", pages)
+
+with st.container(key="main-navigation"):
+    navigation_columns = st.columns(
+        [2.4] + [1] * len(pages),
+        vertical_alignment="center",
+    )
+    brand_column = navigation_columns[0]
+    with brand_column:
+        logo_path = Path(__file__).resolve().parent / "assets" / "images" / "concerthub-logo.svg"
+        logo_data = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+        st.markdown(
+            "<div class='brand-lockup'>"
+            f"<img src='data:image/svg+xml;base64,{logo_data}' alt='ConcertHub logo'/>"
+            "<span>ConcertHub</span></div>",
+            unsafe_allow_html=True,
+        )
+    if st.session_state.get("main_navigation") not in pages:
+        st.session_state["main_navigation"] = pages[0]
+    page = st.session_state["main_navigation"]
+    for column, page_option in zip(navigation_columns[1:], pages):
+        label = {
+            "Concert discovery": "Discover",
+            "Find my order": "My Orders",
+            "Staff sign in": "Staff Sign In",
+            "Admin portal": "Admin",
+            "Finance portal": "Finance",
+            "Gate staff portal": "Gate Staff",
+        }[page_option]
+        with column:
+            if st.button(
+                label,
+                key=f"nav-{page_option.lower().replace(' ', '-')}",
+                type="primary" if page == page_option else "secondary",
+                width="stretch",
+            ):
+                st.session_state["main_navigation"] = page_option
+                st.rerun()
 
 if page == "Concert discovery":
     _guest_discovery()

@@ -24,10 +24,21 @@ def list_concerts() -> list[dict[str, Any]]:
 
 def list_public_concerts() -> list[dict[str, Any]]:
     return fetch_all(
-        "SELECT concert_id, title, description, event_datetime, doors_open_time, "
-        "sales_start, sales_end, max_seats_per_order, hold_duration_minutes, "
-        "refund_policy_text, status FROM Concerts "
-        "WHERE title NOT LIKE 'Acceptance %' ORDER BY event_datetime"
+        "SELECT concert.concert_id, concert.title, concert.description, "
+        "concert.event_datetime, concert.doors_open_time, concert.sales_start, "
+        "concert.sales_end, concert.max_seats_per_order, "
+        "concert.hold_duration_minutes, concert.refund_policy_text, concert.status, "
+        "(SELECT MIN(seat_status.price) FROM v_concert_seat_status AS seat_status "
+        "WHERE seat_status.concert_id = concert.concert_id "
+        "AND seat_status.seat_status = 'AVAILABLE') AS starting_price, "
+        "(SELECT COUNT(*) FROM v_concert_seat_status AS seat_status "
+        "WHERE seat_status.concert_id = concert.concert_id "
+        "AND seat_status.seat_status = 'AVAILABLE') AS available_seats "
+        "FROM Concerts AS concert "
+        "WHERE concert.title NOT LIKE 'Acceptance %' "
+        "AND concert.event_datetime >= NOW() "
+        "AND concert.status <> 'CANCELLED' "
+        "ORDER BY concert.event_datetime"
     )
 
 

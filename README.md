@@ -144,6 +144,12 @@ sales.
   with the browser camera, upload a QR image, and inspect entry history. Camera
   access depends on browser permission and camera hardware.
 
+The customer landing page uses the supplied palette, locally stored licensed
+concert photography, and database-backed upcoming events and available seat
+prices. The current schema does not store a separate artist, genre, or venue
+field, so the interface identifies missing event metadata instead of inventing
+it. Photo sources and credits are listed in [docs/image_credits.md](docs/image_credits.md).
+
 ### Development-only demo staff accounts
 
 The optional seed script inserts missing ADMIN, FINANCE, and GATE_STAFF demo

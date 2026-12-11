@@ -1,0 +1,365 @@
+:root {
+    --ch-bg: #fff5f8;
+    --ch-card: #ffffff;
+    --ch-nav: #591d39;
+    --ch-primary: #d65a87;
+    --ch-lavender: #c4b5e8;
+    --ch-gold: #d4b678;
+    --ch-text: #352238;
+    --ch-muted: #786b78;
+    --ch-border: #efdee6;
+}
+
+.stApp {
+    background: var(--ch-bg);
+    color: var(--ch-text);
+}
+
+.stApp,
+.stApp [data-testid="stMarkdownContainer"] {
+    color: var(--ch-text);
+}
+
+.stApp [data-testid="stWidgetLabel"],
+.stApp label,
+.stApp p,
+.stApp h1,
+.stApp h2,
+.stApp h3,
+.stApp h4 {
+    color: var(--ch-text);
+}
+
+[data-testid="stSidebar"] {
+    background: #fffafc;
+    border-right: 1px solid var(--ch-border);
+}
+
+[data-testid="stSidebar"] * {
+    color: var(--ch-text);
+}
+
+.stApp input,
+.stApp textarea,
+.stApp [data-baseweb="select"] > div {
+    background: #ffffff !important;
+    color: var(--ch-text) !important;
+    border-color: #d8c5cf !important;
+}
+
+.stApp input::placeholder,
+.stApp textarea::placeholder {
+    color: #766b74 !important;
+    opacity: 1;
+}
+
+.stApp button[kind="primary"],
+.stApp [data-testid="stFormSubmitButton"] button {
+    background: var(--ch-primary) !important;
+    border-color: var(--ch-primary) !important;
+    color: #ffffff !important;
+    border-radius: 999px;
+    font-weight: 700;
+    transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.stApp button[kind="primary"]:hover,
+.stApp [data-testid="stFormSubmitButton"] button:hover {
+    background: #bd4775 !important;
+    border-color: #bd4775 !important;
+    box-shadow: 0 7px 18px #591d3928;
+    transform: translateY(-1px);
+}
+
+.st-key-main-navigation {
+    background: var(--ch-nav);
+    border-radius: 18px;
+    padding: 0.55rem 1rem;
+    margin: 0.3rem 0 1.3rem;
+}
+
+.st-key-main-navigation [data-testid="stMarkdownContainer"] * {
+    color: #ffffff !important;
+}
+
+.st-key-main-navigation [data-testid="stButton"] button {
+    min-height: 42px;
+    padding: 0.35rem 0.55rem;
+    border: 1px solid #ffffff3d !important;
+    border-radius: 999px;
+    background: transparent !important;
+    color: #ffffff !important;
+    white-space: nowrap;
+    font-weight: 650;
+    transition: background 160ms ease, border-color 160ms ease;
+}
+
+.st-key-main-navigation [data-testid="stButton"] button p {
+    color: #ffffff !important;
+}
+
+.st-key-main-navigation [data-testid="stButton"] button[kind="primary"] {
+    background: #ffffff !important;
+    color: var(--ch-nav) !important;
+    border-color: var(--ch-gold) !important;
+}
+
+.st-key-main-navigation [data-testid="stButton"] button[kind="primary"] p {
+    color: var(--ch-nav) !important;
+}
+
+.st-key-main-navigation [data-testid="stButton"] button:hover {
+    background: #ffffff20 !important;
+    border-color: var(--ch-gold);
+}
+
+.brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-height: 3rem;
+    color: #ffffff;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.42rem;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    white-space: nowrap;
+}
+
+.brand-lockup img {
+    width: 2.35rem;
+    height: 2.35rem;
+}
+
+.home-hero {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 390px;
+    overflow: hidden;
+    padding: clamp(2rem, 6vw, 5rem);
+    border: 1px solid #ead5df;
+    border-radius: 30px;
+    background-color: #381b36;
+    background-position: center 43%;
+    background-size: cover;
+    box-shadow: 0 22px 50px #591d391c;
+}
+
+.home-hero::before {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(ellipse at 75% 15%, #e16ca45c, transparent 38%),
+        linear-gradient(90deg, #241422f2 0%, #351b34d9 48%, #591d3961 100%);
+    content: "";
+}
+
+.home-hero-content {
+    position: relative;
+    z-index: 1;
+    max-width: 660px;
+    color: #ffffff;
+}
+
+.home-eyebrow {
+    margin: 0 0 1rem;
+    color: #f0d7b1;
+    font-size: 0.76rem;
+    font-weight: 800;
+    letter-spacing: 0.19em;
+    text-transform: uppercase;
+}
+
+.home-hero h1 {
+    margin: 0;
+    color: #ffffff !important;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(2.6rem, 5.2vw, 4.65rem);
+    font-weight: 500;
+    letter-spacing: -0.045em;
+    line-height: 1.04;
+}
+
+.home-hero-copy {
+    max-width: 470px;
+    margin: 1rem 0 1.8rem;
+    color: #fff5f8 !important;
+    font-size: 1.08rem;
+    line-height: 1.65;
+}
+
+.hero-cta {
+    display: inline-flex;
+    align-items: center;
+    min-height: 46px;
+    padding: 0.2rem 1.4rem;
+    border: 1px solid #e7b6c8;
+    border-radius: 999px;
+    background: var(--ch-primary);
+    color: #ffffff !important;
+    font-size: 0.94rem;
+    font-weight: 750;
+    text-decoration: none !important;
+    transition: background 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.hero-cta:hover {
+    background: #bd4775;
+    box-shadow: 0 8px 24px #170e1b70;
+    transform: translateY(-2px);
+}
+
+.home-section-heading {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 2.3rem 0 1.2rem;
+}
+
+.home-section-heading h2 {
+    margin: 0;
+    color: var(--ch-text);
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(1.7rem, 3vw, 2.35rem);
+    font-weight: 500;
+    letter-spacing: -0.035em;
+}
+
+.home-section-heading p {
+    margin: 0.35rem 0 0;
+    color: var(--ch-muted);
+}
+
+[class*="st-key-concert-card-"] {
+    height: 100%;
+    overflow: hidden;
+    border: 1px solid var(--ch-border);
+    border-radius: 22px;
+    background: var(--ch-card);
+    box-shadow: 0 10px 28px #591d3910;
+    padding: 0.45rem 0.45rem 0.65rem;
+    transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+[class*="st-key-concert-card-"]:hover {
+    border-color: #d5b6c6;
+    box-shadow: 0 20px 36px #591d3921;
+    transform: translateY(-4px);
+}
+
+[class*="st-key-concert-card-"] [data-testid="stImage"] img {
+    height: 210px;
+    border-radius: 17px;
+    object-fit: cover;
+}
+
+[class*="st-key-concert-card-"] [data-testid="stMarkdownContainer"] .concert-card-body {
+    padding: 0 0.65rem;
+}
+
+[class*="st-key-concert-card-"] [data-testid="stButton"] {
+    padding: 0 0.65rem;
+}
+
+.concert-card-body {
+    padding: 1.15rem 1.2rem 0.85rem;
+}
+
+.concert-card-kicker {
+    margin: 0 0 0.5rem;
+    color: #a64c72;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+}
+
+.concert-card-title {
+    min-height: 3.2rem;
+    margin: 0;
+    color: var(--ch-text);
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.42rem;
+    font-weight: 600;
+    line-height: 1.17;
+}
+
+.concert-card-description {
+    display: -webkit-box;
+    min-height: 2.8rem;
+    overflow: hidden;
+    margin: 0.55rem 0 1rem;
+    color: var(--ch-muted);
+    font-size: 0.88rem;
+    line-height: 1.55;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.concert-card-meta {
+    display: grid;
+    gap: 0.5rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid #f1e7ec;
+    color: #61535f;
+    font-size: 0.83rem;
+}
+
+.concert-card-meta span {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+
+.concert-card-meta b {
+    min-width: 4.2rem;
+    color: var(--ch-text);
+}
+
+.concert-price-row {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid #f1e7ec;
+}
+
+.concert-price-label {
+    display: block;
+    color: var(--ch-muted);
+    font-size: 0.72rem;
+}
+
+.concert-price {
+    color: var(--ch-text);
+    font-size: 1.13rem;
+    font-weight: 800;
+}
+
+.concert-status {
+    color: #8f6c3e;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.home-note {
+    margin: 1.2rem 0;
+    color: var(--ch-muted);
+    font-size: 0.8rem;
+}
+
+@media (max-width: 700px) {
+    .home-hero {
+        min-height: 360px;
+        border-radius: 22px;
+        background-position: 58% center;
+    }
+
+    .brand-lockup {
+        justify-content: center;
+    }
+}

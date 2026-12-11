@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="700" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#351B34"/>
+      <stop offset=".55" stop-color="#71324F"/>
+      <stop offset="1" stop-color="#25172D"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 410 -480 0 610 112)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F084B4" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#D65A87" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#bg)" d="M0 0h1200v700H0z"/>
+  <path fill="url(#glow)" d="M0 0h1200v700H0z"/>
+  <path d="m120 0 305 545M1080 0 775 545" stroke="#E9B2CC" stroke-opacity=".22" stroke-width="8"/>
+  <circle cx="600" cy="130" r="20" fill="#FFE3B8"/>
+  <circle cx="600" cy="130" r="58" fill="#F3A4C3" fill-opacity=".12"/>
+  <path d="M0 555c55-33 86-25 128 8 41-45 82-44 122-3 40-57 86-55 129-5 45-68 94-66 141-5 51-83 111-84 164-3 52-67 102-68 150-3 43-59 86-59 130-4 45-43 83-42 124 0 39-35 77-37 112-2v162H0V555Z" fill="#201525"/>
+  <path d="M148 548v-54m-12 18 12 16 13-21m91 41v-70m-12 24 12 20 13-25m114 38v-52m-13 18 13 18 14-21m637 36v-73m-13 25 13 20 14-27m81 51v-52m-12 20 12 17 13-20m-277 40v-56m-12 20 12 18 13-22" stroke="#201525" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="600" y="640" fill="#FFF5F8" fill-opacity=".88" font-family="Georgia,serif" font-size="32" text-anchor="middle" letter-spacing="5">LIVE • FEEL • REPEAT</text>
+</svg>

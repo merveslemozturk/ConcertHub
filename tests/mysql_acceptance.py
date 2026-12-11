@@ -573,7 +573,38 @@ class LiveMySQLAcceptance(unittest.TestCase):
             any(row["title"].startswith("[DEMO] ") for row in public_concerts),
             "Run sql/demo_data.sql before verifying the public demo inventory.",
         )
+        for concert in public_concerts:
+            inventory = booking.seat_status(concert["concert_id"])
+            available = [
+                seat for seat in inventory
+                if seat["seat_status"] == "AVAILABLE"
+            ]
+            self.assertEqual(concert["available_seats"], len(available))
+            expected_price = min(
+                (seat["price"] for seat in available),
+                default=None,
+            )
+            self.assertEqual(concert["starting_price"], expected_price)
         print("PASS: public discovery shows demo concerts and excludes acceptance fixtures")
+
+    def test_14_customer_home_renders_live_events(self):
+        app = AppTest.from_file(
+            str(Path(PROJECT_ROOT) / "app" / "app.py"),
+            default_timeout=60,
+        )
+        app.run()
+        self.assertFalse(
+            app.exception,
+            f"Customer home raised: "
+            f"{app.exception[0].message if app.exception else ''}",
+        )
+        markdown = "\n".join(element.value for element in app.markdown)
+        self.assertIn("Discover Your Next Live Experience", markdown)
+        self.assertIn("Upcoming Concerts", markdown)
+        self.assertTrue(
+            any(button.label == "Buy Ticket" for button in app.button)
+        )
+        print("PASS: premium customer home renders live MySQL event cards")
 
     def test_10_staff_portals_render_with_role_gating(self):
         app_path = str(Path(PROJECT_ROOT) / "app" / "app.py")
@@ -591,7 +622,10 @@ class LiveMySQLAcceptance(unittest.TestCase):
                     "role": actor.role,
                 }
                 app.run()
-                app.radio[0].set_value(page).run()
+                next(
+                    button for button in app.button
+                    if button.key == f"nav-{page.lower().replace(' ', '-')}"
+                ).click().run()
                 self.assertFalse(
                     app.exception,
                     f"{actor.role} portal raised: "
@@ -635,7 +669,9 @@ class LiveMySQLAcceptance(unittest.TestCase):
             "role": self.admin.role,
         }
         app.run()
-        app.radio[0].set_value("Admin portal").run()
+        next(
+            button for button in app.button if button.key == "nav-admin-portal"
+        ).click().run()
         self.assertFalse(app.exception)
 
         title = f"Acceptance UI {self.run_id}"
@@ -743,7 +779,9 @@ class LiveMySQLAcceptance(unittest.TestCase):
             "role": self.finance.role,
         }
         app.run()
-        app.radio[0].set_value("Finance portal").run()
+        next(
+            button for button in app.button if button.key == "nav-finance-portal"
+        ).click().run()
         available_metric = lambda: int(
             next(metric.value for metric in app.metric if metric.label == "Available Seats")
         )
@@ -791,8 +829,10 @@ class LiveMySQLAcceptance(unittest.TestCase):
             default_timeout=60,
         )
         app.run()
-        next(widget for widget in app.selectbox if widget.label == "Concert") \
-            .set_value(concert_id).run()
+        next(
+            widget for widget in app.button
+            if widget.key == f"buy-ticket-{concert_id}"
+        ).click().run()
         self.assertEqual(app.session_state[f"arena-selected-seats-{concert_id}"], [])
         self.assertTrue(
             any("500-seat arena" in caption.value for caption in app.caption)
