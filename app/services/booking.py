@@ -1,4 +1,4 @@
-"""Guest reservations, training payments, and ticket confirmation."""
+"""Guest reservations, mock payments, and ticket confirmation."""
 
 import hashlib
 import secrets
@@ -160,8 +160,8 @@ def _new_ticket_values(event_year: int) -> tuple[str, str, str]:
     return ticket_id, serial, qr_token
 
 
-def prepare_training_payment(order_id: str) -> str:
-    """Create the database payment attempt before the guest completes it."""
+def prepare_mock_payment(order_id: str) -> str:
+    """Create one INITIATED Mock Payment record for a held order."""
     with connection_scope() as connection:
         with transaction(connection):
             cursor = connection.cursor(dictionary=True)
@@ -205,18 +205,19 @@ def prepare_training_payment(order_id: str) -> str:
                 total = sum((row["price"] for row in cursor.fetchall()), start=0)
                 if total <= 0:
                     raise ValueError("This order has no payable held seats.")
+                conversation_id = f"MOCK-CONV-{uuid.uuid4().hex.upper()}"
                 cursor.execute(
                     "INSERT INTO Payments (order_id, conversation_id, amount, currency) "
                     "VALUES (%s, %s, %s, 'TRY')",
-                    (order_id, str(uuid.uuid4()), total),
+                    (order_id, conversation_id, total),
                 )
                 return "INITIATED"
             finally:
                 cursor.close()
 
 
-def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
-    """Record an explicitly simulated payment in MySQL; no provider is contacted."""
+def process_mock_payment(order_id: str, outcome: str = "SUCCESS") -> str:
+    """Process a mock payment and follow the mandatory SUCCESS/PAID/Tickets order."""
     if outcome not in ("SUCCESS", "FAILURE"):
         raise ValueError("Choose SUCCESS or FAILURE.")
     with connection_scope() as connection:
@@ -225,6 +226,7 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
             try:
                 cursor.execute(
                     "SELECT o.order_id, o.status, o.concert_id, o.created_at, "
+                    "o.customer_email, o.customer_phone, "
                     "c.hold_duration_minutes, c.event_datetime "
                     "FROM Orders o JOIN Concerts c ON c.concert_id = o.concert_id "
                     "WHERE o.order_id = %s FOR UPDATE",
@@ -246,15 +248,31 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
                         )
                     if outcome == "SUCCESS":
                         cursor.execute(
-                            "UPDATE Payments SET status='FAILURE', "
-                            "error_code='TRAINING_PAYMENT_AFTER_EXPIRY', completed_at=NOW() "
+                            "UPDATE Payments SET status='SUCCESS', "
+                            "external_payment_id=%s, completed_at=NOW() "
                             "WHERE payment_id=%s",
-                            (payment["payment_id"],),
+                            (f"MOCK-PAY-{uuid.uuid4().hex.upper()}", payment["payment_id"]),
                         )
-                        return "EXPIRED"
+                        cursor.execute(
+                            "INSERT INTO Refunds "
+                            "(payment_id, external_refund_id, amount, reason, status, processed_by) "
+                            "SELECT p.payment_id, %s, p.amount, 'LATE_PAYMENT', 'INITIATED', c.created_by "
+                            "FROM Payments p "
+                            "JOIN Orders o ON o.order_id=p.order_id "
+                            "JOIN Concerts c ON c.concert_id=o.concert_id "
+                            "WHERE p.payment_id=%s",
+                            (f"MOCK-REF-{uuid.uuid4().hex.upper()}", payment["payment_id"]),
+                        )
+                        refund_id = cursor.lastrowid
+                        cursor.execute(
+                            "UPDATE Refunds SET status='SUCCESS', completed_at=NOW() "
+                            "WHERE refund_id=%s",
+                            (refund_id,),
+                        )
+                        return "LATE_REFUND"
                     cursor.execute(
                         "UPDATE Payments SET status='FAILURE', "
-                        "error_code='TRAINING_SIMULATED_FAILURE', completed_at=NOW() "
+                        "error_code='MOCK_DECLINED', completed_at=NOW() "
                         "WHERE payment_id=%s",
                         (payment["payment_id"],),
                     )
@@ -275,15 +293,31 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
                         return "EXPIRED"
                     if outcome == "SUCCESS":
                         cursor.execute(
-                            "UPDATE Payments SET status='FAILURE', "
-                            "error_code='TRAINING_PAYMENT_AFTER_EXPIRY', completed_at=NOW() "
+                            "UPDATE Payments SET status='SUCCESS', "
+                            "external_payment_id=%s, completed_at=NOW() "
                             "WHERE payment_id=%s",
-                            (payment["payment_id"],),
+                            (f"MOCK-PAY-{uuid.uuid4().hex.upper()}", payment["payment_id"]),
                         )
-                        return "EXPIRED"
+                        cursor.execute(
+                            "INSERT INTO Refunds "
+                            "(payment_id, external_refund_id, amount, reason, status, processed_by) "
+                            "SELECT p.payment_id, %s, p.amount, 'LATE_PAYMENT', 'INITIATED', c.created_by "
+                            "FROM Payments p "
+                            "JOIN Orders o ON o.order_id=p.order_id "
+                            "JOIN Concerts c ON c.concert_id=o.concert_id "
+                            "WHERE p.payment_id=%s",
+                            (f"MOCK-REF-{uuid.uuid4().hex.upper()}", payment["payment_id"]),
+                        )
+                        refund_id = cursor.lastrowid
+                        cursor.execute(
+                            "UPDATE Refunds SET status='SUCCESS', completed_at=NOW() "
+                            "WHERE refund_id=%s",
+                            (refund_id,),
+                        )
+                        return "LATE_REFUND"
                     cursor.execute(
                         "UPDATE Payments SET status='FAILURE', "
-                        "error_code='TRAINING_SIMULATED_FAILURE', completed_at=NOW() "
+                        "error_code='MOCK_DECLINED', completed_at=NOW() "
                         "WHERE payment_id=%s",
                         (payment["payment_id"],),
                     )
@@ -306,17 +340,18 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
                         raise ValueError("The initiated payment does not match the held seats.")
                     payment_id = payment["payment_id"]
                 else:
+                    conversation_id = f"MOCK-CONV-{uuid.uuid4().hex.upper()}"
                     cursor.execute(
                         "INSERT INTO Payments (order_id, conversation_id, amount, currency) "
                         "VALUES (%s, %s, %s, 'TRY')",
-                        (order_id, str(uuid.uuid4()), total),
+                        (order_id, conversation_id, total),
                     )
                     payment_id = cursor.lastrowid
                 if outcome == "FAILURE":
                     cursor.execute(
                         "UPDATE Payments SET status = 'FAILURE', error_code = %s, "
                         "completed_at = NOW() WHERE payment_id = %s",
-                        ("TRAINING_SIMULATED_FAILURE", payment_id),
+                        ("MOCK_DECLINED", payment_id),
                     )
                     cursor.execute(
                         "UPDATE Orders SET status = 'FAILED' WHERE order_id = %s",
@@ -328,7 +363,7 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
                     "UPDATE Payments SET status = 'SUCCESS', "
                     "external_payment_id = %s, completed_at = NOW() "
                     "WHERE payment_id = %s",
-                    (f"TRAINING-{uuid.uuid4()}", payment_id),
+                    (f"MOCK-PAY-{uuid.uuid4().hex.upper()}", payment_id),
                 )
                 cursor.execute(
                     "UPDATE Orders SET status = 'PAID' WHERE order_id = %s",
@@ -345,6 +380,18 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
                         (ticket_id, order_id, seat["concert_seat_id"], serial,
                          qr_token, seat["price"]),
                     )
+                cursor.execute(
+                    "INSERT INTO TicketDeliveries "
+                    "(order_id, channel, destination, status, sent_at, triggered_by) "
+                    "VALUES (%s, 'EMAIL', %s, 'SENT', NOW(), NULL)",
+                    (order_id, order["customer_email"]),
+                )
+                cursor.execute(
+                    "INSERT INTO TicketDeliveries "
+                    "(order_id, channel, destination, status, sent_at, triggered_by) "
+                    "VALUES (%s, 'SMS', %s, 'SENT', NOW(), NULL)",
+                    (order_id, order["customer_phone"]),
+                )
                 return "PAID"
             finally:
                 cursor.close()
@@ -386,3 +433,39 @@ def guest_order(order_id: str, email: str) -> dict[str, Any] | None:
             return order
         finally:
             cursor.close()
+
+
+def mock_payment_details(order_id: str, email: str) -> dict[str, Any] | None:
+    """Return customer, seat and payment details for the isolated mock payment page."""
+    with connection_scope() as connection:
+        cursor = connection.cursor(dictionary=True)
+        try:
+            cursor.execute(
+                "SELECT summary.order_id, summary.concert_title, summary.customer_name, "
+                "summary.customer_email, summary.order_status, summary.order_total, "
+                "summary.hold_expires_at, payment.conversation_id, payment.status "
+                "AS payment_status "
+                "FROM v_order_summary summary "
+                "LEFT JOIN Payments payment ON payment.order_id=summary.order_id "
+                "WHERE summary.order_id=%s AND summary.customer_email=%s",
+                (order_id.strip(), email.strip()),
+            )
+            details = cursor.fetchone()
+            if not details:
+                return None
+            cursor.execute(
+                "SELECT cs.concert_seat_id, s.block, s.row_no, s.seat_no, cs.price "
+                "FROM ConcertSeats cs JOIN Seats s ON s.seat_id=cs.seat_id "
+                "WHERE cs.hold_order_id=%s "
+                "ORDER BY s.block, s.row_no, s.seat_no",
+                (order_id.strip(),),
+            )
+            details["seats"] = cursor.fetchall()
+            return details
+        finally:
+            cursor.close()
+
+
+# Backwards-compatible names for existing tests and callers.
+prepare_training_payment = prepare_mock_payment
+process_training_payment = process_mock_payment

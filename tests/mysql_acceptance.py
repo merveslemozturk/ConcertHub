@@ -3,7 +3,7 @@
 Run with: .venv/bin/python tests/mysql_acceptance.py
 This creates identifiable temporary test records and is not the final team seed.
 It refuses to run unless connected to MySQL 8 on localhost port 3307 and the
-concerthub_test_squad18 schema.
+concerthub_lab3_test schema.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -50,10 +50,10 @@ class LiveMySQLAcceptance(unittest.TestCase):
         state = fetch_one("SELECT VERSION() AS version, @@port AS port, DATABASE() AS db")
         if not state or not str(state["version"]).startswith("8.0."):
             raise RuntimeError(f"Expected MySQL 8.0, got {state!r}")
-        if state["port"] != 3307 or state["db"] != "concerthub_test_squad18":
+        if state["port"] != 3307 or state["db"] != "concerthub_lab3_test":
             raise RuntimeError(
                 "Refusing acceptance tests outside the isolated 127.0.0.1:3307 "
-                "concerthub_test_squad18 database."
+                "concerthub_lab3_test database."
             )
         cls.run_id = uuid.uuid4().hex[:8].upper()
         cls.now = datetime.now().replace(microsecond=0)
@@ -429,20 +429,29 @@ class LiveMySQLAcceptance(unittest.TestCase):
                     )
                 finally:
                     cursor.close()
-        self.assertEqual(booking.process_training_payment(late_order, "SUCCESS"), "EXPIRED")
+        self.assertEqual(booking.process_training_payment(late_order, "SUCCESS"), "LATE_REFUND")
         late_payment = fetch_one(
             "SELECT status, error_code FROM Payments WHERE order_id=%s",
             (late_order,),
         )
-        self.assertEqual(late_payment["status"], "FAILURE")
-        self.assertEqual(late_payment["error_code"], "TRAINING_PAYMENT_AFTER_EXPIRY")
+        self.assertEqual(late_payment["status"], "SUCCESS")
+        self.assertIsNone(late_payment["error_code"])
+        late_refund = fetch_one(
+            "SELECT r.status, r.reason, r.refund_no "
+            "FROM Refunds r JOIN Payments p ON p.payment_id=r.payment_id "
+            "WHERE p.order_id=%s",
+            (late_order,),
+        )
+        self.assertEqual(late_refund["status"], "SUCCESS")
+        self.assertEqual(late_refund["reason"], "LATE_PAYMENT")
+        self.assertIsNotNone(late_refund["refund_no"])
         self.assertEqual(
             booking.guest_order(
                 late_order, f"late-{self.run_id}@example.test"
             )["tickets"],
             [],
         )
-        print("PASS: failed payment releases inventory; MySQL expiry procedure expires holds")
+        print("PASS: expiry releases inventory; late success becomes a recorded LATE_PAYMENT refund")
 
     def test_06_ticket_scan_and_live_analytics(self):
         order_id = booking.reserve_seats(
@@ -563,11 +572,11 @@ class LiveMySQLAcceptance(unittest.TestCase):
             "no-refund policy, and live analytics"
         )
 
-    def test_07_non_refundable_policy_and_cancellation(self):
+    def test_07_refund_policy_and_cancellation(self):
         concert_id = admin.create_concert(
             self.admin,
             self._concert_values(
-                f"Acceptance {self.run_id} No Refund",
+                f"Acceptance {self.run_id} Refund",
                 "ON_SALE",
                 days=34,
             ),
@@ -576,7 +585,7 @@ class LiveMySQLAcceptance(unittest.TestCase):
             "SELECT refund_policy_text FROM Concerts WHERE concert_id=%s",
             (concert_id,),
         )["refund_policy_text"]
-        self.assertEqual(policy, admin.NON_REFUNDABLE_POLICY)
+        self.assertEqual(policy, admin.REFUND_POLICY)
         seat_id = admin.create_seat(
             self.admin, f"N{self.run_id}", 1, 1, 1, 1
         )
@@ -597,20 +606,28 @@ class LiveMySQLAcceptance(unittest.TestCase):
         self.assertEqual(booking.process_training_payment(order_id, "SUCCESS"), "PAID")
 
         admin.cancel_concert(self.admin, concert_id)
+        refund_id = admin.initiate_refund(self.admin, order_id)
+        refund_no = admin.complete_refund(self.admin, refund_id)
         after = fetch_one(
             "SELECT c.status AS concert_status, o.status AS order_status, "
-            "p.status AS payment_status, "
-            "(SELECT COUNT(*) FROM Refunds r WHERE r.payment_id=p.payment_id) "
-            "AS refund_count "
+            "p.status AS payment_status, r.status AS refund_status "
             "FROM Concerts c JOIN Orders o ON o.concert_id=c.concert_id "
-            "JOIN Payments p ON p.order_id=o.order_id WHERE o.order_id=%s",
+            "JOIN Payments p ON p.order_id=o.order_id "
+            "JOIN Refunds r ON r.payment_id=p.payment_id WHERE o.order_id=%s",
+            (order_id,),
+        )
+        voided = fetch_one(
+            "SELECT COUNT(*) AS active_tickets FROM Tickets "
+            "WHERE order_id=%s AND voided_at IS NULL",
             (order_id,),
         )
         self.assertEqual(after["concert_status"], "CANCELLED")
-        self.assertEqual(after["order_status"], "PAID")
+        self.assertEqual(after["order_status"], "REFUNDED")
         self.assertEqual(after["payment_status"], "SUCCESS")
-        self.assertEqual(after["refund_count"], 0)
-        print("PASS: ticket sales are non-refundable; cancellation preserves paid history")
+        self.assertEqual(after["refund_status"], "SUCCESS")
+        self.assertIsNotNone(refund_no)
+        self.assertEqual(voided["active_tickets"], 0)
+        print("PASS: cancelled concert refund uses the trigger, voids tickets, and generates refund_no")
 
     def test_08_application_authorization(self):
         with self.assertRaises(AuthorizationError):
@@ -645,7 +662,7 @@ class LiveMySQLAcceptance(unittest.TestCase):
         self.assertEqual(
             {row["title"] for row in public_concerts},
             {
-                "MANİFEST",
+                "MANIFEST",
                 "[DEMO] Midnight Skyline Live in Istanbul",
                 "[DEMO] Anatolian Echoes Spring Session",
                 "[DEMO] The Neon Atlas Tour",

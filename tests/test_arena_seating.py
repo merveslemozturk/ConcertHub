@@ -137,6 +137,36 @@ class ArenaSeatingTests(unittest.TestCase):
         self.assertEqual(ticket_category("DEMO-A-ORCH"), "Orchestra")
         self.assertEqual(ticket_category("DEMO-A-BALC"), "Balcony")
 
+    def test_aid_100_seats_are_all_mapped_without_extra_fake_inventory(self):
+        database_seats = []
+        concert_seat_id = 1
+        for block in ("A", "B"):
+            for row_no in range(1, 6):
+                for seat_no in range(1, 11):
+                    database_seats.append(
+                        {
+                            "concert_seat_id": concert_seat_id,
+                            "seat_id": concert_seat_id,
+                            "block": block,
+                            "row_no": row_no,
+                            "seat_no": seat_no,
+                            "price": Decimal("800.00" if block == "A" else "500.00"),
+                            "seat_status": "AVAILABLE",
+                            "is_active": True,
+                        }
+                    )
+                    concert_seat_id += 1
+
+        positions, unplaced = build_arena_seats(database_seats)
+        placed = [seat for seat in positions if seat["seat_id"] is not None]
+
+        self.assertEqual(unplaced, [])
+        self.assertEqual(len(placed), 100)
+        self.assertEqual(
+            len({(seat["block"], seat["row_no"], seat["seat_no"]) for seat in placed}),
+            100,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

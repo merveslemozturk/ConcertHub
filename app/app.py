@@ -183,7 +183,11 @@ def _guest_discovery() -> None:
         return
 
     concert = concerts_by_id[selected_id]
-    st.warning("All concert ticket sales are final and non-refundable.")
+    st.info(
+        "Refund eligibility is calculated by the database: "
+        "100% from 168+ hours, 50% from 48-167 hours, "
+        "0% within 48 hours, and 100% for cancelled concerts."
+    )
     st.markdown(
         f"""
         <div class="home-section-heading">
@@ -266,7 +270,7 @@ def _guest_discovery() -> None:
                     "seat_details": seat_details,
                 }
                 st.session_state.pop(reservation_form_key, None)
-                st.success("Seats are reserved in MySQL. Complete the clearly labelled training payment below.")
+                st.success("Seats are reserved in MySQL. Continue to the ConcertHub Pay test mode.")
             except Exception as error:
                 _show_error(error)
 
@@ -362,7 +366,10 @@ def _render_checkout_summary(pending: dict[str, Any], order: dict[str, Any] | No
                 """,
                 unsafe_allow_html=True,
             )
-            st.warning("All concert ticket sales are final and non-refundable.")
+            st.info(
+                "Refund eligibility is calculated by the database "
+                "according to BR-08."
+            )
         st.markdown(
             f'<div class="checkout-seat-list">{seats_markup}</div>'
             '<div class="checkout-total-row">'
@@ -373,58 +380,97 @@ def _render_checkout_summary(pending: dict[str, Any], order: dict[str, Any] | No
         )
 
 
-def _render_training_payment(pending: dict[str, Any]) -> None:
+def _render_mock_payment(pending: dict[str, Any]) -> None:
+    details = booking.mock_payment_details(pending["order_id"], pending["email"])
     with st.container(key="checkout-payment-card", border=True):
         st.markdown(
             """
             <p class="checkout-eyebrow">STEP 2 OF 3</p>
-            <h3 class="checkout-payment-title">Payment</h3>
+            <h3 class="checkout-payment-title">ConcertHub Pay – Test Mode</h3>
             <div class="checkout-training-note">
-              <strong>Training payment only</strong>
-              <span>This simulates a result in MySQL. No card details are collected
-              and no payment provider is contacted.</span>
+              <strong>Mock payment only</strong>
+              <span>This simulates a result in MySQL. No card details are requested
+              and no real payment provider is contacted.</span>
             </div>
             """,
             unsafe_allow_html=True,
         )
+        if details:
+            st.markdown(
+                "<div class='checkout-order-reference'>"
+                "<span>ORDER NUMBER</span>"
+                f"<strong>{escape(str(details['order_id']))}</strong>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.write(f"**Customer:** {escape(details['customer_name'])}")
+            st.write(f"**Email:** {escape(details['customer_email'])}")
+            seat_labels = [
+                f"{seat['block']} · Row {seat_row_label(int(seat['row_no']))}"
+                f"{seat['seat_no']}"
+                for seat in details.get("seats", [])
+            ]
+            st.write(
+                "**Reserved seats:** "
+                + (", ".join(seat_labels) if seat_labels else "No held seats")
+            )
+            st.markdown(
+                "<div class='checkout-total-row'>"
+                "<span>Total payment</span>"
+                f"<strong>TRY {Decimal(str(details['order_total'])):,.2f}</strong>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
         st.markdown(
             '<div class="checkout-order-reference">'
-            "<span>ORDER REFERENCE</span>"
-            f"<strong>{escape(str(pending['order_id']))}</strong>"
+            "<span>TEST CONVERSATION</span>"
+            f"<strong>{escape(str((details or {}).get('conversation_id') or 'Not created yet'))}</strong>"
             "</div>",
             unsafe_allow_html=True,
         )
         _reservation_countdown(pending["order_id"], pending["email"])
-        if st.button("Start training payment", key="start-training-payment"):
+        if st.button("Create test payment", key="start-mock-payment"):
             try:
-                status = booking.prepare_training_payment(pending["order_id"])
+                status = booking.prepare_mock_payment(pending["order_id"])
                 if status == "INITIATED":
                     st.success("Payment attempt created in MySQL. Choose an outcome below.")
+                    st.rerun()
                 else:
                     st.warning("The reservation expired before a payment could be started.")
             except Exception as error:
                 _show_error(error)
-        with st.container(key="checkout-payment-outcome"):
-            outcome = st.radio(
-                "Training payment outcome",
-                ("SUCCESS", "FAILURE"),
-                horizontal=True,
-                key="training_payment_outcome",
+        pay_column, reject_column = st.columns(2)
+        with pay_column:
+            pay_clicked = st.button(
+                "Pay",
+                type="primary",
+                key="mock-payment-pay",
+                width="stretch",
             )
-        if st.button(
-            "Record training payment",
-            type="primary",
-            key="record-training-payment",
-        ):
+        with reject_column:
+            reject_clicked = st.button(
+                "Reject",
+                key="mock-payment-reject",
+                width="stretch",
+            )
+        if pay_clicked or reject_clicked:
+            outcome = "SUCCESS" if pay_clicked else "FAILURE"
             try:
-                status = booking.process_training_payment(pending["order_id"], outcome)
+                status = booking.process_mock_payment(pending["order_id"], outcome)
                 if status == "PAID":
                     st.session_state["checkout_success_order_id"] = pending["order_id"]
                     st.rerun()
+                elif status == "LATE_REFUND":
+                    st.warning(
+                        "Late payment recorded as SUCCESS and refunded; "
+                        "no ticket was issued."
+                    )
                 elif status == "FAILED":
-                    st.warning("Training payment failure recorded; the order and seats were released.")
+                    st.warning(
+                        "Mock payment declined. The order was FAILED and reserved seats were released."
+                    )
                 else:
-                    st.warning("The reservation expired before payment; no tickets were issued.")
+                    st.warning("The reservation expired; no tickets were issued.")
             except Exception as error:
                 _show_error(error)
 
@@ -447,11 +493,11 @@ def _checkout_panel() -> None:
         if st.session_state.get("checkout_success_order_id") == pending["order_id"]:
             st.session_state.pop("checkout_success_order_id", None)
             st.success(
-                "Payment result recorded in MySQL. Your digital tickets are shown below."
+                "Payment successful. Your tickets are displayed below and available for PDF download (simulation)."
             )
         else:
             st.success(
-                "Payment successful. Your digital tickets are shown below."
+                "Payment successful. Your tickets are displayed below and available for PDF download (simulation)."
             )
         render_ticket_cards(existing_order, "checkout")
         return
@@ -462,7 +508,7 @@ def _checkout_panel() -> None:
     with summary_column:
         _render_checkout_summary(pending, existing_order)
     with payment_column:
-        _render_training_payment(pending)
+        _render_mock_payment(pending)
 
 
 def _guest_order_lookup() -> None:
@@ -660,7 +706,10 @@ def _concert_form(actor: Actor, concert: dict[str, Any] | None = None) -> None:
             "Reservation hold (minutes)", min_value=1, max_value=60,
             value=int(defaults.get("hold_duration_minutes", 10)),
         )
-        st.info("Concert tickets are non-refundable. All sales are final.")
+        st.info(
+            "Refund eligibility follows BR-08: 100% at 168+ hours, "
+            "50% at 48-167 hours, 0% within 48 hours."
+        )
         current_status = defaults.get("status", "DRAFT")
         statuses = ["DRAFT", "ON_SALE", "CLOSED"]
         if current_status == "CANCELLED":
@@ -680,7 +729,7 @@ def _concert_form(actor: Actor, concert: dict[str, Any] | None = None) -> None:
             "sales_end": datetime.combine(sales_end_date, sales_end_time),
             "max_seats_per_order": int(max_seats),
             "hold_duration_minutes": int(hold_minutes),
-            "refund_policy_text": admin.NON_REFUNDABLE_POLICY, "status": status,
+            "refund_policy_text": admin.REFUND_POLICY, "status": status,
         }
         try:
             if is_edit:
@@ -889,9 +938,10 @@ def _admin_portal(actor: Actor) -> None:
         "Concerts with preserved acceptance-test orders or entry logs are hidden "
         "from concert and seat management. Their orders and gate history remain available."
     )
-    concerts_tab, seats_tab, orders_tab, staff_tab, diagnostics_tab = st.tabs(
+    concerts_tab, seats_tab, orders_tab, refunds_tab, deliveries_tab, staff_tab, diagnostics_tab = st.tabs(
         [
-            "Concerts", "Seats & pricing", "Orders", "Staff", "Database Diagnostics",
+            "Concerts", "Seats & pricing", "Orders", "Refunds", "Ticket deliveries",
+            "Staff", "Database Diagnostics",
         ]
     )
     with concerts_tab:
@@ -915,7 +965,7 @@ def _admin_portal(actor: Actor) -> None:
                 )
                 _concert_artwork_panel(actor, selected, selected_index)
                 col1, col2 = st.columns(2)
-                if col1.button("Cancel concert (no automatic refunds)"):
+                if col1.button("Cancel concert"):
                     _run(
                         lambda: admin.cancel_concert(actor, selected["concert_id"]),
                         "Concert cancelled and pending holds released. Paid orders and payments were not changed.",
@@ -945,6 +995,94 @@ def _admin_portal(actor: Actor) -> None:
         try:
             orders = admin.list_orders(actor)
             st.dataframe(pd.DataFrame(orders), width="stretch", hide_index=True)
+        except Exception as error:
+            _show_error(error)
+
+    with refunds_tab:
+        try:
+            eligible = admin.eligible_refunds(actor)
+            st.subheader("Eligible refunds")
+            if eligible:
+                st.dataframe(pd.DataFrame(eligible), width="stretch", hide_index=True)
+                selected_refund = st.selectbox(
+                    "Order to refund",
+                    eligible,
+                    format_func=lambda row: (
+                        f"{row['order_id']} — TRY {Decimal(str(row['eligible_amount'])):,.2f}"
+                    ),
+                    key="refund-order-selection",
+                )
+                if st.button("Initiate refund", type="primary", key="initiate-refund"):
+                    refund_id = admin.initiate_refund(actor, selected_refund["order_id"])
+                    st.success(
+                        f"Refund {refund_id} created with status INITIATED."
+                    )
+                    st.rerun()
+            else:
+                st.info("No eligible paid orders are currently available.")
+
+            history = admin.refund_history(actor)
+            st.subheader("Refund history")
+            if history:
+                st.dataframe(pd.DataFrame(history), width="stretch", hide_index=True)
+                initiated = [row for row in history if row["status"] == "INITIATED"]
+                if initiated:
+                    selected_initiated = st.selectbox(
+                        "Initiated refund",
+                        initiated,
+                        format_func=lambda row: (
+                            f"Refund {row['refund_id']} — TRY "
+                            f"{Decimal(str(row['amount'])):,.2f}"
+                        ),
+                        key="complete-refund-selection",
+                    )
+                    if st.button("Complete successful refund", key="complete-refund"):
+                        refund_no = admin.complete_refund(
+                            actor, int(selected_initiated["refund_id"])
+                        )
+                        st.success(
+                            f"Refund completed. Database-generated refund number: {refund_no}"
+                        )
+                        st.rerun()
+        except Exception as error:
+            _show_error(error)
+
+    with deliveries_tab:
+        try:
+            orders = admin.list_orders(actor)
+            paid_orders = [
+                row for row in orders
+                if row["order_status"] == "PAID"
+            ]
+            st.subheader("Simulated ticket delivery")
+            if paid_orders:
+                selected_order = st.selectbox(
+                    "Paid order",
+                    paid_orders,
+                    format_func=lambda row: (
+                        f"{row['order_id']} — {row['concert_title']} "
+                        f"({row['customer_email']})"
+                    ),
+                    key="delivery-resend-order",
+                )
+                channels = st.multiselect(
+                    "Channels",
+                    ["EMAIL", "SMS"],
+                    default=["EMAIL", "SMS"],
+                )
+                if st.button("Resend", key="delivery-resend"):
+                    created = admin.resend_tickets(
+                        actor, selected_order["order_id"], tuple(channels)
+                    )
+                    st.success(
+                        f"{created} new simulated delivery record(s) created."
+                    )
+                    st.rerun()
+            else:
+                st.info("No paid orders are available for ticket resend.")
+            history = admin.delivery_history(actor)
+            if history:
+                st.dataframe(pd.DataFrame(history), width="stretch", hide_index=True)
         except Exception as error:
             _show_error(error)
 

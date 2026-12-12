@@ -87,6 +87,11 @@ def _zone_for_block(block: str) -> str | None:
     if normalized in ZONE_CATEGORY:
         return normalized
 
+    if normalized == "A":
+        return "001"
+    if normalized == "B":
+        return "004"
+
     demo_match = re.search(r"DEMO-([A-Z])-(VIP|ORCH|BALC)", normalized)
     if demo_match:
         concert_suffix, category = demo_match.groups()
@@ -233,7 +238,33 @@ def build_arena_seats(
     )
     for seat in ordered_seats:
         block = str(seat["block"])
+        normalized_block = block.strip().upper()
+        aid_zone = None
+        aid_row_index = None
+        aid_column_index = None
+        if normalized_block == "A" and 1 <= int(seat["row_no"]) <= 5:
+            aid_zone = f"B{int(seat['row_no'])}"
+            aid_row_index = 0
+            aid_column_index = int(seat["seat_no"]) - 1
+        elif normalized_block == "B":
+            aid_row = int(seat["row_no"])
+            aid_seat = int(seat["seat_no"])
+            if aid_row in (1, 2):
+                aid_zone = "B6"
+                aid_row_index = aid_row - 1
+                aid_column_index = aid_seat - 1
+            elif aid_row == 3:
+                aid_zone = "B7"
+                aid_row_index = 0
+                aid_column_index = aid_seat - 1
+            elif aid_row in (4, 5):
+                aid_zone = "B8"
+                aid_row_index = aid_row - 4
+                aid_column_index = aid_seat - 1
+
         zone = _zone_for_block(block)
+        if aid_zone is not None:
+            zone = aid_zone
         if zone is None:
             if not admin_mode or seat.get("concert_seat_id") is not None:
                 unplaced.append(seat)
@@ -241,6 +272,9 @@ def build_arena_seats(
         row_index = int(seat["row_no"]) - 1
         column_index = int(seat["seat_no"]) - 1
         zone_info = zones[zone]
+        if aid_row_index is not None and aid_column_index is not None:
+            row_index = aid_row_index
+            column_index = aid_column_index
         if (
             row_index < 0
             or row_index >= zone_info["rows"]
@@ -274,6 +308,11 @@ def build_arena_seats(
             block=block,
             row_no=int(seat["row_no"]),
             seat_no=int(seat["seat_no"]),
+            category=(
+                "VIP" if normalized_block == "A"
+                else "Standard" if normalized_block == "B"
+                else position["category"]
+            ),
             price=(
                 Decimal(str(seat["price"]))
                 if seat.get("price") is not None

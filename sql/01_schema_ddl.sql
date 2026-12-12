@@ -18,6 +18,15 @@ CREATE TABLE Users (
     CONSTRAINT chk_users_email CHECK (email LIKE '%_@_%._%')
 ) ENGINE = InnoDB;
 
+CREATE TABLE DocumentSequences (
+    doc_type  ENUM('RECEIPT','REFUND') NOT NULL,
+    seq_year  INT UNSIGNED  NOT NULL,
+    last_no   INT UNSIGNED  NOT NULL,
+
+    CONSTRAINT pk_document_sequences PRIMARY KEY (doc_type, seq_year),
+    CONSTRAINT chk_document_sequences_no CHECK (last_no >= 1)
+) ENGINE = InnoDB;
+
 CREATE TABLE Concerts (
     concert_id             INT UNSIGNED  NOT NULL AUTO_INCREMENT,
     title                  VARCHAR(150)  NOT NULL,
@@ -89,7 +98,7 @@ CREATE TABLE ConcertSeats (
         REFERENCES Seats (seat_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT fk_concert_seats_hold_order FOREIGN KEY (hold_order_id)
         REFERENCES Orders (order_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT chk_concert_seats_price CHECK (price >= 0)
+    CONSTRAINT chk_concert_seats_price CHECK (price > 0)
 ) ENGINE = InnoDB;
 
 CREATE TABLE Payments (
@@ -101,11 +110,13 @@ CREATE TABLE Payments (
     currency             CHAR(3)        NOT NULL DEFAULT 'TRY',
     status               ENUM('INITIATED','SUCCESS','FAILURE') NOT NULL DEFAULT 'INITIATED',
     error_code           VARCHAR(50)    NULL,
+    receipt_no           VARCHAR(20)    NULL,
     created_at           TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at         DATETIME       NULL,
 
     CONSTRAINT pk_payments PRIMARY KEY (payment_id),
     CONSTRAINT uq_payments_order        UNIQUE (order_id),
+    CONSTRAINT uq_payments_receipt      UNIQUE (receipt_no),
     CONSTRAINT uq_payments_external_id  UNIQUE (external_payment_id),
     CONSTRAINT uq_payments_conversation UNIQUE (conversation_id),
     CONSTRAINT fk_payments_order FOREIGN KEY (order_id)
@@ -114,7 +125,8 @@ CREATE TABLE Payments (
     CONSTRAINT chk_payments_currency CHECK (currency REGEXP '^[A-Z]{3}$'),
     CONSTRAINT chk_payments_success  CHECK (status <> 'SUCCESS'
                                             OR (external_payment_id IS NOT NULL AND completed_at IS NOT NULL)),
-    CONSTRAINT chk_payments_open     CHECK (status <> 'INITIATED' OR completed_at IS NULL)
+    CONSTRAINT chk_payments_open     CHECK (status <> 'INITIATED' OR completed_at IS NULL),
+    CONSTRAINT chk_payments_receipt  CHECK ((status = 'SUCCESS') = (receipt_no IS NOT NULL))
 ) ENGINE = InnoDB;
 
 CREATE TABLE Refunds (
@@ -125,6 +137,7 @@ CREATE TABLE Refunds (
     reason              ENUM('CUSTOMER_REQUEST','CONCERT_CANCELLED','LATE_PAYMENT') NOT NULL,
     status              ENUM('INITIATED','SUCCESS','FAILURE') NOT NULL DEFAULT 'INITIATED',
     processed_by        INT UNSIGNED   NOT NULL,
+    refund_no           VARCHAR(20)    NULL,
     created_at          TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at        DATETIME       NULL,
     active_payment_key  INT UNSIGNED
@@ -133,12 +146,14 @@ CREATE TABLE Refunds (
     CONSTRAINT pk_refunds PRIMARY KEY (refund_id),
     CONSTRAINT uq_refunds_external_id    UNIQUE (external_refund_id),
     CONSTRAINT uq_refunds_active_payment UNIQUE (active_payment_key),
+    CONSTRAINT uq_refunds_refund_no      UNIQUE (refund_no),
     CONSTRAINT fk_refunds_payment FOREIGN KEY (payment_id)
         REFERENCES Payments (payment_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT fk_refunds_processed_by FOREIGN KEY (processed_by)
         REFERENCES Users (user_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT chk_refunds_amount  CHECK (amount > 0),
-    CONSTRAINT chk_refunds_success CHECK (status <> 'SUCCESS' OR completed_at IS NOT NULL)
+    CONSTRAINT chk_refunds_success CHECK (status <> 'SUCCESS' OR completed_at IS NOT NULL),
+    CONSTRAINT chk_refunds_number  CHECK ((status = 'SUCCESS') = (refund_no IS NOT NULL))
 ) ENGINE = InnoDB;
 
 CREATE TABLE Tickets (
@@ -164,7 +179,7 @@ CREATE TABLE Tickets (
     CONSTRAINT chk_tickets_uuid   CHECK (CHAR_LENGTH(ticket_id) = 36),
     CONSTRAINT chk_tickets_serial CHECK (serial_no REGEXP '^CH-[0-9]{4}-[A-Z0-9]{5}$'),
     CONSTRAINT chk_tickets_qr     CHECK (qr_token REGEXP '^[0-9a-f]{64}$'),
-    CONSTRAINT chk_tickets_price  CHECK (price_paid >= 0),
+    CONSTRAINT chk_tickets_price  CHECK (price_paid > 0),
     CONSTRAINT chk_tickets_void   CHECK (voided_at IS NULL OR voided_at >= issued_at)
 ) ENGINE = InnoDB;
 
@@ -212,6 +227,14 @@ CREATE TABLE ScanLogs (
 ) ENGINE = InnoDB;
 
 DELIMITER $$
+
+CREATE TRIGGER trg_seats_bi BEFORE INSERT ON Seats
+FOR EACH ROW
+BEGIN
+    IF (SELECT COUNT(*) FROM Seats) >= 500 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Venue capacity is 500 seats';
+    END IF;
+END$$
 
 CREATE TRIGGER trg_concerts_bi BEFORE INSERT ON Concerts
 FOR EACH ROW
@@ -370,6 +393,7 @@ BEGIN
     DECLARE v_order_status VARCHAR(10);
     DECLARE v_total        DECIMAL(10,2);
 
+    SET NEW.receipt_no = NULL;
     IF NEW.status <> 'INITIATED' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'BR-05: a new payment must start as INITIATED';
     END IF;
@@ -390,6 +414,10 @@ END$$
 CREATE TRIGGER trg_payments_bu BEFORE UPDATE ON Payments
 FOR EACH ROW
 BEGIN
+    DECLARE v_year INT UNSIGNED;
+    DECLARE v_no   INT UNSIGNED;
+
+    SET NEW.receipt_no = OLD.receipt_no;
     IF NEW.order_id <> OLD.order_id OR NEW.amount <> OLD.amount
        OR NEW.currency <> OLD.currency OR NEW.conversation_id <> OLD.conversation_id THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Payment order, amount, currency and conversation are immutable';
@@ -397,6 +425,16 @@ BEGIN
     IF NEW.status <> OLD.status
        AND NOT (OLD.status = 'INITIATED' AND NEW.status IN ('SUCCESS','FAILURE')) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid payment status transition';
+    END IF;
+
+    IF NEW.status = 'SUCCESS' AND OLD.status <> 'SUCCESS' THEN
+        SET v_year = YEAR(COALESCE(NEW.completed_at, NOW()));
+        INSERT INTO DocumentSequences (doc_type, seq_year, last_no)
+        VALUES ('RECEIPT', v_year, 1)
+        ON DUPLICATE KEY UPDATE last_no = last_no + 1;
+        SELECT last_no INTO v_no FROM DocumentSequences
+        WHERE doc_type = 'RECEIPT' AND seq_year = v_year;
+        SET NEW.receipt_no = CONCAT('RCP-', v_year, '-', LPAD(v_no, 6, '0'));
     END IF;
 END$$
 
@@ -417,6 +455,7 @@ BEGIN
     DECLARE v_hours          INT;
     DECLARE v_percent        INT;
 
+    SET NEW.refund_no = NULL;
     IF NEW.created_at IS NULL THEN
         SET NEW.created_at = CURRENT_TIMESTAMP;
     END IF;
@@ -474,6 +513,10 @@ END$$
 CREATE TRIGGER trg_refunds_bu BEFORE UPDATE ON Refunds
 FOR EACH ROW
 BEGIN
+    DECLARE v_year INT UNSIGNED;
+    DECLARE v_no   INT UNSIGNED;
+
+    SET NEW.refund_no = OLD.refund_no;
     IF NEW.payment_id <> OLD.payment_id OR NEW.amount <> OLD.amount
        OR NEW.reason <> OLD.reason OR NEW.processed_by <> OLD.processed_by THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Refund payment, amount, reason and processor are immutable';
@@ -481,6 +524,16 @@ BEGIN
     IF NEW.status <> OLD.status
        AND NOT (OLD.status = 'INITIATED' AND NEW.status IN ('SUCCESS','FAILURE')) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid refund status transition';
+    END IF;
+
+    IF NEW.status = 'SUCCESS' AND OLD.status <> 'SUCCESS' THEN
+        SET v_year = YEAR(COALESCE(NEW.completed_at, NOW()));
+        INSERT INTO DocumentSequences (doc_type, seq_year, last_no)
+        VALUES ('REFUND', v_year, 1)
+        ON DUPLICATE KEY UPDATE last_no = last_no + 1;
+        SELECT last_no INTO v_no FROM DocumentSequences
+        WHERE doc_type = 'REFUND' AND seq_year = v_year;
+        SET NEW.refund_no = CONCAT('RFN-', v_year, '-', LPAD(v_no, 6, '0'));
     END IF;
 END$$
 
@@ -653,6 +706,7 @@ SELECT
     COALESCE(tk.ticket_total, hs.held_total, 0.00)       AS order_total,
     p.payment_id,
     p.status                                             AS payment_status,
+    p.receipt_no,
     COALESCE(rf.refunded_total, 0.00)                    AS refunded_total
 FROM Orders o
 JOIN Concerts c ON c.concert_id = o.concert_id
@@ -727,6 +781,42 @@ LEFT JOIN (SELECT concert_id, COUNT(*) AS checked_in
        ON sc.concert_id = c.concert_id
 GROUP BY c.concert_id, c.title, c.status, c.event_datetime,
          pay.gross, ref.refunded, sc.checked_in;
+
+CREATE OR REPLACE VIEW v_orders_masked AS
+SELECT
+    o.order_id,
+    o.concert_id,
+    CASE
+        WHEN LOCATE(' ', TRIM(o.customer_name)) > 0
+        THEN CONCAT(LEFT(TRIM(o.customer_name), 1), '*** ',
+                    LEFT(SUBSTRING_INDEX(TRIM(o.customer_name), ' ', -1), 1), '***')
+        ELSE CONCAT(LEFT(TRIM(o.customer_name), 1), '***')
+    END                                                          AS customer_name_masked,
+    CONCAT(LEFT(o.customer_email, LEAST(2, LOCATE('@', o.customer_email) - 1)), '***',
+           SUBSTRING(o.customer_email, LOCATE('@', o.customer_email))) AS customer_email_masked,
+    CONCAT(REPEAT('*', CHAR_LENGTH(o.customer_phone) - 4),
+           RIGHT(o.customer_phone, 4))                           AS customer_phone_masked,
+    o.status,
+    o.created_at
+FROM Orders o;
+
+CREATE OR REPLACE VIEW v_ticket_deliveries_masked AS
+SELECT
+    d.delivery_id,
+    d.order_id,
+    d.channel,
+    CASE d.channel
+        WHEN 'EMAIL' THEN CONCAT(LEFT(d.destination, LEAST(2, LOCATE('@', d.destination) - 1)), '***',
+                                 SUBSTRING(d.destination, LOCATE('@', d.destination)))
+        ELSE CONCAT(REPEAT('*', GREATEST(CHAR_LENGTH(d.destination) - 4, 0)),
+                    RIGHT(d.destination, 4))
+    END                                                          AS destination_masked,
+    d.status,
+    d.error_message,
+    d.triggered_by,
+    d.created_at,
+    d.sent_at
+FROM TicketDeliveries d;
 
 DELIMITER $$
 

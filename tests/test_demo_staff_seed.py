@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.seed_demo_staff import _validate_target_environment, main
+from scripts.seed_lab3_demo import _validate_target_environment as validate_lab3_seed
 
 
 class DemoStaffSeedGuardTests(unittest.TestCase):
@@ -17,7 +18,7 @@ class DemoStaffSeedGuardTests(unittest.TestCase):
         unsafe_values = {
             "MYSQL_HOST": "db.example.test",
             "MYSQL_PORT": "3307",
-            "MYSQL_DATABASE": "concerthub_test_squad18",
+            "MYSQL_DATABASE": "concerthub_lab3_test",
         }
         with patch.dict(os.environ, unsafe_values, clear=False):
             with self.assertRaisesRegex(RuntimeError, "loopback"):
@@ -27,10 +28,19 @@ class DemoStaffSeedGuardTests(unittest.TestCase):
         safe_values = {
             "MYSQL_HOST": "127.0.0.1",
             "MYSQL_PORT": "3307",
-            "MYSQL_DATABASE": "concerthub_test_squad18",
+            "MYSQL_DATABASE": "concerthub_lab3_test",
         }
         with patch.dict(os.environ, safe_values, clear=False):
             _validate_target_environment()
+
+    def test_lab3_demo_seed_has_the_same_database_guard(self):
+        safe_values = {
+            "MYSQL_HOST": "127.0.0.1",
+            "MYSQL_PORT": "3307",
+            "MYSQL_DATABASE": "concerthub_lab3_test",
+        }
+        with patch.dict(os.environ, safe_values, clear=False):
+            validate_lab3_seed()
 
 
 if __name__ == "__main__":

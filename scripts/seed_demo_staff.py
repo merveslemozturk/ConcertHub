@@ -15,7 +15,7 @@ from mysql.connector import Error as MySQLError
 
 from app.database import connection_scope, transaction
 
-TARGET_DATABASE = "concerthub_test_squad18"
+TARGET_DATABASE = "concerthub_lab3_test"
 TARGET_PORT = 3307
 DEMO_ACCOUNTS = (
     ("ConcertHub Demo Admin", "demo-admin@example.test", "ADMIN"),

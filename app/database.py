@@ -78,9 +78,11 @@ def fetch_one(sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
 def schema_status() -> dict[str, Any]:
     """Inspect, but never create or modify, required tables and views."""
     tables = ("Users", "Concerts", "Seats", "Orders", "ConcertSeats",
-              "Payments", "Refunds", "Tickets", "TicketDeliveries", "ScanLogs")
+              "Payments", "Refunds", "Tickets", "TicketDeliveries", "ScanLogs",
+              "DocumentSequences")
     views = ("v_concert_seat_status", "v_order_summary",
-             "v_refund_eligibility", "v_concert_sales_summary")
+             "v_refund_eligibility", "v_concert_sales_summary",
+             "v_orders_masked", "v_ticket_deliveries_masked")
     with connection_scope() as connection:
         cursor = connection.cursor(dictionary=True)
         try:
@@ -109,7 +111,7 @@ def schema_status() -> dict[str, Any]:
                     if kind == "VIEW" and "mask" in name.lower()
                 ),
                 "gapless_document_tables": all(
-                    name in found for name in ("DocumentSequences", "IssuedDocuments")
+                        name in found for name in ("DocumentSequences",)
                 ),
                 "expiry_event": has_expiry_event,
                 "event_scheduler": event_scheduler,

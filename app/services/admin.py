@@ -7,7 +7,10 @@ from app.services.auth import Actor, require_role
 
 
 MAX_VENUE_CAPACITY = 500
-NON_REFUNDABLE_POLICY = "Concert tickets are non-refundable. All sales are final."
+REFUND_POLICY = (
+    "Refund eligibility follows BR-08: 100% at 168+ hours, "
+    "50% at 48-167 hours, and 0% within 48 hours."
+)
 
 
 def _lock_concert_and_get_seat_count(cursor: Any, concert_id: int) -> int:
@@ -47,7 +50,7 @@ def create_concert(actor: Actor, values: dict[str, Any]) -> int:
                         values["title"], values["description"], values["event_datetime"],
                         values["doors_open_time"], values["sales_start"], values["sales_end"],
                         values["max_seats_per_order"], values["hold_duration_minutes"],
-                        NON_REFUNDABLE_POLICY, values["status"], actor.user_id,
+                        REFUND_POLICY, values["status"], actor.user_id,
                     ),
                 )
                 return int(cursor.lastrowid)
@@ -79,7 +82,7 @@ def update_concert(actor: Actor, concert_id: int, values: dict[str, Any]) -> Non
                         values["title"], values["description"], values["event_datetime"],
                         values["doors_open_time"], values["sales_start"], values["sales_end"],
                         values["max_seats_per_order"], values["hold_duration_minutes"],
-                        NON_REFUNDABLE_POLICY, values["status"], concert_id,
+                        REFUND_POLICY, values["status"], concert_id,
                     ),
                 )
             finally:
@@ -444,3 +447,140 @@ def list_orders(actor: Actor) -> list[dict[str, Any]]:
         "order_status, created_at, seat_count, order_total, payment_status, refunded_total "
         "FROM v_order_summary ORDER BY created_at DESC"
     )
+
+
+def eligible_refunds(actor: Actor) -> list[dict[str, Any]]:
+    require_role(actor, "ADMIN")
+    return fetch_all(
+        "SELECT r.order_id, r.payment_id, r.concert_id, r.concert_title, "
+        "r.concert_status, r.event_datetime, r.paid_amount, r.hours_until_event, "
+        "r.refund_percent, r.eligible_amount "
+        "FROM v_refund_eligibility r "
+        "WHERE r.refund_percent > 0 "
+        "AND NOT EXISTS ("
+        "  SELECT 1 FROM Refunds x "
+        "  WHERE x.payment_id=r.payment_id "
+        "  AND x.status IN ('INITIATED','SUCCESS')"
+        ") "
+        "ORDER BY r.event_datetime"
+    )
+
+
+def refund_history(actor: Actor) -> list[dict[str, Any]]:
+    require_role(actor, "ADMIN")
+    return fetch_all(
+        "SELECT r.refund_id, r.refund_no, r.status, r.reason, r.amount, "
+        "r.created_at, r.completed_at, p.order_id, o.status AS order_status "
+        "FROM Refunds r "
+        "JOIN Payments p ON p.payment_id=r.payment_id "
+        "JOIN Orders o ON o.order_id=p.order_id "
+        "ORDER BY r.created_at DESC"
+    )
+
+
+def initiate_refund(actor: Actor, order_id: str) -> int:
+    require_role(actor, "ADMIN")
+    with connection_scope() as connection:
+        with transaction(connection):
+            cursor = connection.cursor(dictionary=True)
+            try:
+                cursor.execute(
+                    "SELECT r.payment_id, r.eligible_amount, r.concert_status "
+                    "FROM v_refund_eligibility r WHERE r.order_id=%s",
+                    (order_id,),
+                )
+                row = cursor.fetchone()
+                if not row:
+                    raise ValueError("This order is not eligible for a refund.")
+                cursor.execute(
+                    "INSERT INTO Refunds "
+                    "(payment_id, amount, reason, status, processed_by) "
+                    "VALUES (%s, %s, %s, 'INITIATED', %s)",
+                    (
+                        row["payment_id"],
+                        row["eligible_amount"],
+                        "CONCERT_CANCELLED" if row["concert_status"] == "CANCELLED"
+                        else "CUSTOMER_REQUEST",
+                        actor.user_id,
+                    ),
+                )
+                return int(cursor.lastrowid)
+            finally:
+                cursor.close()
+
+
+def complete_refund(actor: Actor, refund_id: int) -> str:
+    require_role(actor, "ADMIN")
+    with connection_scope() as connection:
+        with transaction(connection):
+            cursor = connection.cursor(dictionary=True)
+            try:
+                cursor.execute(
+                    "SELECT refund_id, status, refund_no FROM Refunds "
+                    "WHERE refund_id=%s FOR UPDATE",
+                    (refund_id,),
+                )
+                row = cursor.fetchone()
+                if not row:
+                    raise ValueError("Refund not found.")
+                if row["status"] != "INITIATED":
+                    raise ValueError("Only an INITIATED refund can be completed.")
+                cursor.execute(
+                    "UPDATE Refunds SET status='SUCCESS', completed_at=NOW() "
+                    "WHERE refund_id=%s",
+                    (refund_id,),
+                )
+                cursor.execute(
+                    "SELECT refund_no FROM Refunds WHERE refund_id=%s",
+                    (refund_id,),
+                )
+                return str(cursor.fetchone()["refund_no"])
+            finally:
+                cursor.close()
+
+
+def delivery_history(actor: Actor) -> list[dict[str, Any]]:
+    require_role(actor, "ADMIN")
+    return fetch_all(
+        "SELECT d.delivery_id, d.order_id, d.channel, d.destination, d.status, "
+        "d.error_message, d.triggered_by, d.created_at, d.sent_at "
+        "FROM TicketDeliveries d ORDER BY d.created_at DESC"
+    )
+
+
+def resend_tickets(actor: Actor, order_id: str, channels: tuple[str, ...]) -> int:
+    require_role(actor, "ADMIN")
+    if not channels:
+        raise ValueError("Select at least one delivery channel.")
+    with connection_scope() as connection:
+        with transaction(connection):
+            cursor = connection.cursor(dictionary=True)
+            try:
+                cursor.execute(
+                    "SELECT order_id, status, customer_email, customer_phone "
+                    "FROM Orders WHERE order_id=%s FOR UPDATE",
+                    (order_id,),
+                )
+                order = cursor.fetchone()
+                if not order:
+                    raise ValueError("Order not found.")
+                if order["status"] != "PAID":
+                    raise ValueError("Tickets can only be resent for a PAID order.")
+                created = 0
+                for channel in channels:
+                    if channel not in ("EMAIL", "SMS"):
+                        raise ValueError("Delivery channel is invalid.")
+                    destination = (
+                        order["customer_email"] if channel == "EMAIL"
+                        else order["customer_phone"]
+                    )
+                    cursor.execute(
+                        "INSERT INTO TicketDeliveries "
+                        "(order_id, channel, destination, status, sent_at, triggered_by) "
+                        "VALUES (%s, %s, %s, 'SENT', NOW(), %s)",
+                        (order_id, channel, destination, actor.user_id),
+                    )
+                    created += 1
+                return created
+            finally:
+                cursor.close()
