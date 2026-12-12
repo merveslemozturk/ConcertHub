@@ -31,8 +31,8 @@ propose a different database model.
 | Topic | Current state | Follow-up |
 |---|---|---|
 | Arena block geometry | The schema stores block, row, seat, and position coordinates but does not encode the UI's stage-facing zone/category semantics as a separate field. | Verify that the AID block/seat coordinates are placed correctly in the SVG arena before presenting the map as a surveyed venue plan. |
-| Isolated MySQL testing | The configured app account was denied access when attempting to create `concerthub_lab3_test` (MySQL error 1044). | Have a DBA provision a separate empty MySQL 8 test database and grant the needed DDL privileges to the migration operator. Do not run destructive DDL against populated or shared databases. |
-| AID live verification | The supplied 100-seat seed and six business queries are present in `sql/02_data_seed_aid100.sql` and `sql/03_business_queries_aid100.sql`; live execution has not been verified. | Run them only against the isolated test database and compare measured results with the AID report. |
+| Isolated MySQL testing | On 2026-12-13, `concerthub_lab3_test` was successfully initialized on local MySQL 8.0.46 with `sql/01_schema_ddl_test.sql` and `sql/02_data_seed_aid100.sql`; seed row counts total 631 and match the AID report. | Keep destructive DDL and seed runs limited to the isolated test database. |
+| AID live verification | The seed is loaded and its row counts and order states are verified. The six business queries have not yet been verified. | Run the six queries against the isolated target and compare their output with the AID report. |
 
 ## Safety
 

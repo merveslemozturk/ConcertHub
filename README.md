@@ -42,7 +42,9 @@ second schema authority.
 
    Set the connection values and set `MYSQL_DATABASE=concerthub_lab3_test` for
    the isolated AID test setup. Never commit `.env` or put database passwords
-   in source code.
+   in source code. `MYSQL_PASSWORD` must not be empty; the application rejects
+   an empty value. `.env.example` uses port `3307`; set `MYSQL_PORT` to your
+   MySQL server's port (the MySQL default is `3306`).
 3. If you are preparing the isolated AID test database, first ensure
    `MYSQL_USER` in `.env` is an authorized migration account; a limited
    application account may not have the required privileges. Load the settings
@@ -89,16 +91,17 @@ diagnostics are shown only inside the ADMIN portal, not on the customer page.
 ### Isolated test database
 
 Keep test connection settings in the ignored `.env` file and verify its host,
-port, and database name before any database setup. The app account may not have
-`CREATE DATABASE`, `DROP DATABASE`, or DDL privileges; request a DBA-provisioned
-empty test database rather than resetting shared data. The current app account
-was denied access to create `concerthub_lab3_test`, so the migration and AID
-seed have not been verified against that isolated target.
+port, and database name before any database setup. On 2026-12-13, the local
+MySQL 8.0.46 `concerthub_lab3_test` database was successfully initialized with
+`sql/01_schema_ddl_test.sql` and `sql/02_data_seed_aid100.sql`. The seed row
+counts total 631 and match the AID report; detailed counts and verified
+application behavior are recorded in `docs/mysql_test_results.md`.
 
 ### MySQL Workbench connection
 
 Workbench 26.10.0 is installed. Its GUI connection profile has **not yet been
-created or verified**. To create one for the isolated test instance:
+created or verified**. The latest DDL and AID seed are installed in the
+isolated test target; to create a Workbench profile for it:
 
 1. Open MySQL Workbench. On the home screen, choose the **+** beside
    **MySQL Connections**.
@@ -123,9 +126,7 @@ created or verified**. To create one for the isolated test instance:
 
 Use a least-privilege app account for application testing. Do not run
 `sql/01_schema_ddl.sql` from Workbench against a populated database; it
-contains a destructive DROP DATABASE statement. The latest authoritative DDL
-has not yet been installed in the isolated test target because the current app
-account lacks database-creation privileges.
+contains a destructive DROP DATABASE statement.
 
 ### AID 100-seat test data
 
@@ -133,11 +134,11 @@ The supplied AID package is represented by `sql/02_data_seed_aid100.sql` and
 `sql/03_business_queries_aid100.sql`. The seed describes 100 physical seats in
 two blocks and four concerts; 100 is the fixture size, not a change to the
 DDL's 500-seat maximum. It includes order, payment, ticket, delivery, refund,
-and scan examples. It contains synthetic fixed records and is not idempotent:
-never run it against a populated database. The application account currently
-lacks permission to create `concerthub_lab3_test`, so the seed has not been
-run against that isolated target. The analytical queries are read-only; test
-the supplied concurrency procedure only in an isolated database.
+and scan examples. It was successfully loaded into the isolated test target
+on 2026-12-13; its row counts match the AID report. It contains synthetic
+fixed records and is not idempotent: never run it against a populated
+database. The six analytical queries and concurrency procedure have not yet
+been verified against this target.
 
 ## Portals
 
@@ -197,6 +198,11 @@ remote hosts, other ports/schemas, and non-MySQL-8 servers, requires an explicit
 confirmation flag, hashes generated passwords with bcrypt, and never updates
 existing accounts. It is not a production or final seed file.
 
+The four staff accounts in the AID seed have placeholder password hashes and
+cannot sign in. `scripts/seed_demo_staff.py` accepts only
+`127.0.0.1:3307/concerthub_lab3_test`; it does not support a MySQL server on a
+different port.
+
 First verify that `.env` targets the isolated local test server, then run:
 
 ```bash
@@ -211,9 +217,8 @@ target check, stop and inspect `.env`; do not weaken the guard or point it at
 another database.
 
 Never include the printed passwords in source control, screenshots, or reports.
-This script has not been run against the current isolated target because its
-database is not provisioned for the app account; no claim is made that the
-accounts were created there.
+The AID seed's placeholder staff hashes are separate from passwords generated
+by this optional script; no successful staff sign-in is claimed.
 
 ### Digital tickets and QR scanning
 
@@ -264,7 +269,8 @@ python -m compileall -q app tests
 
 The automated unit tests include QR image round-tripping, PDF page generation,
 and seed-script safety guards; they do not substitute for the live MySQL
-acceptance tests.
+acceptance tests. Unit test results have not been verified for the current
+validation report.
 The live database tests require a separately provisioned test database and
 credentials. Never run destructive DDL or seed scripts against shared data.
 
@@ -278,8 +284,8 @@ suite:
 It creates temporary users, concerts, orders, tickets, and scan logs in the
 configured isolated test database. Financial and admission audit records may
 be retained. Run only after verifying the `.env` target and required schema.
-The current app account cannot provision `concerthub_lab3_test`; live
-acceptance against the authoritative DDL is pending.
+The database and seed setup are verified; remaining live acceptance items are
+listed in `docs/mysql_test_results.md`.
 
 ## Current project inputs
 

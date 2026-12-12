@@ -3,9 +3,10 @@
 **Project:** ConcertHub — Smart Concert Ticketing and Seat Reservation System  
 **Squad:** 18  
 **Role:** Client & Endpoint Developer (CED)  
-**Status:** Implementation summary; live acceptance against the latest
-authoritative schema remains pending because the available MySQL app account
-cannot provision the isolated test database.
+**Status:** On 2026-12-13, the isolated test database and AID seed were
+successfully installed on local MySQL 8.0.46. The customer home page and one
+successful mock-payment-to-ticket flow were observed; remaining checks are
+listed in Section 7.
 
 ## 1. Application and Database
 
@@ -26,11 +27,14 @@ present in the authoritative DDL. The database enforces the seat limit with
 `Tickets.price_paid > 0`.
 
 The source DDL begins with `DROP DATABASE IF EXISTS concerthub`; it must never
-be run against populated or shared data. The available app account was denied
-access to create `concerthub_lab3_test` (MySQL error 1044). Therefore, the latest
-DDL migration and AID seed have not been executed against that isolated target.
-Do not treat the older `concerthub_test_squad18` database as current-schema
-verification.
+be run against populated or shared data. On 2026-12-13, local MySQL 8.0.46
+successfully initialized `concerthub_lab3_test` with
+`sql/01_schema_ddl_test.sql` and `sql/02_data_seed_aid100.sql`. The counts were
+Users 4, Concerts 4, Seats 100, ConcertSeats 400, Orders 20, Payments 18,
+Refunds 2, Tickets 31, TicketDeliveries 32, ScanLogs 18, and
+DocumentSequences 2 (631 total), matching the AID report. Order states were
+14 PAID, 2 REFUNDED, 2 FAILED, 1 EXPIRED, and 1 PENDING. Do not treat the
+older `concerthub_test_squad18` database as current-schema verification.
 
 ## 2. Implemented Application Flows
 
@@ -118,9 +122,9 @@ positive-price and seat-status constraints.
 
 ## 6. Validation Status
 
-The latest local unit run completed **21 tests successfully**. Python
-compilation and `git diff --check` also passed. These checks do not prove
-database integration against the newest DDL.
+The verified results and unverified checks are distinguished below.
+Successful database setup and the observed customer payment flow do not prove
+the remaining live acceptance cases or unit-test results.
 
 ### Database exception messages
 
@@ -141,13 +145,13 @@ raw trigger details except the BR identifier and its rule text for 1644.
 
 | Requirement | Implementation evidence | Verification status |
 |---|---|---|
-| Interactive application | Streamlit UI backed by MySQL services and role-gated portals | UI and local tests available; current-schema live run pending |
-| CRUD lifecycle | Concert create/update/cancel/delete (delete subject to tickets and foreign keys); seat create/assign/reprice/activate/archive; customer order creation and Admin order read | Latest-schema live acceptance pending isolated DB provisioning |
-| Database errors | `friendly_database_error` maps 1062, 1451/1452, 3819, and 1644 to the messages above | Local unit suite passed earlier; live MySQL behavior against latest DDL pending |
-| Live analytics | Finance dashboard from `v_concert_sales_summary`; order/refund reports from `v_order_summary` and `v_refund_eligibility`; seat status from `v_concert_seat_status` | Query implementation present; latest-schema live query run pending |
-| Payment and tickets | Mock payment, ticket issuance, QR generation, and PDF output | Local functional tests passed where applicable; MySQL acceptance pending |
-| Refund and delivery | `INITIATED` → `SUCCESS`, `LATE_PAYMENT`, simulated delivery records, and Admin **Resend** | Implementation present; latest-schema live acceptance pending |
-| 100-seat AID data | Seed and six business queries are in the repository | Not executed; isolated target could not be created |
+| Interactive application | Streamlit UI backed by MySQL services and role-gated portals | App opened; home page showed two ON_SALE concerts and 94 available seats |
+| CRUD lifecycle | Concert create/update/cancel/delete (delete subject to tickets and foreign keys); seat create/assign/reprice/activate/archive; customer order creation and Admin order read | Full CRUD acceptance not verified |
+| Database errors | `friendly_database_error` maps 1062, 1451/1452, 3819, and 1644 to the messages above | 1062 and 1451 message demos not verified |
+| Live analytics | Finance dashboard from `v_concert_sales_summary`; order/refund reports from `v_order_summary` and `v_refund_eligibility`; seat status from `v_concert_seat_status` | Six supplied business queries not verified |
+| Payment and tickets | Mock payment, ticket issuance, QR generation, and PDF output | Successful mock payment observed for Acoustic Sessions, block B, row E, seat 6, TRY 500; the page showed “Payment successful (simulation),” a QR ticket, and a PDF download button. Declined payment and `receipt_no` verification remain outstanding |
+| Refund and delivery | `INITIATED` → `SUCCESS`, `LATE_PAYMENT`, simulated delivery records, and Admin **Resend** | `SENT` delivery-row verification, Admin **Resend**, and refund-flow verification remain outstanding |
+| 100-seat AID data | Seed and six business queries are in the repository | DDL and seed setup verified; row counts total 631 and match the AID report. The six queries are not verified |
 
 The earlier `docs/mysql_test_results.md` records a prior acceptance run against
 an older test schema. It is historical evidence only, not proof that the
@@ -155,12 +159,17 @@ current authoritative DDL or AID seed has passed live MySQL acceptance.
 
 ## 7. Remaining Work
 
-1. Provision an empty, isolated MySQL 8 test database with DDL permissions.
-2. Apply the authoritative DDL and supplied AID seed only to that database.
-3. Run all six business queries and compare their output with the AID report.
-4. Run live acceptance checks for payment, tickets, refunds, delivery retries,
-   permissions, capacity, and the two-session reservation procedure.
-5. Capture sanitized screenshots for the final report.
+1. Verify declined mock payment, `receipt_no` generation, and `SENT`
+   `TicketDeliveries` rows.
+2. Verify Admin **Resend** and refund flows.
+3. Replace or provision usable staff credentials; the four AID-seeded staff
+   password hashes are placeholders and cannot be used to sign in.
+   `scripts/seed_demo_staff.py` accepts only `127.0.0.1:3307`.
+4. Run the six business queries and compare their output with the AID report.
+5. Test reservation concurrency and the 500-seat limit.
+6. Demonstrate the 1062 and 1451 error messages, run the unit tests, and
+   verify the Workbench connection.
+7. Capture sanitized screenshots for the final report.
 
 ## 8. Individual AI Audit Reflection
 

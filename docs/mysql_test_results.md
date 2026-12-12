@@ -1,33 +1,34 @@
 # MySQL Test Results
 
-## Current authoritative-schema status
+## Verified on 2026-12-13
 
-The current schema authority is `sql/01_schema_ddl.sql`. Its required
-`DocumentSequences`, generated receipt/refund numbers, masked views, 500-seat
-trigger, and positive seat/ticket price constraints are documented in the
-DDL. The supplied 100-seat AID seed and analytics queries are
-`sql/02_data_seed_aid100.sql` and `sql/03_business_queries_aid100.sql`.
+The authoritative DDL remains `sql/01_schema_ddl.sql`; the isolated target
+was successfully created and seeded using `sql/01_schema_ddl_test.sql` and
+`sql/02_data_seed_aid100.sql` on local MySQL 8.0.46.
 
-The current configured MySQL account was connected to
-`concerthub_test_squad18` on MySQL 8.0.46. Inspection showed that database is
-an older schema variant: `DocumentSequences` is missing there, although it is
-present in the authoritative DDL. This is a test-database mismatch, not an
-omission in the current schema. An attempt to create the separately named
-`concerthub_lab3_test` database was denied with MySQL error 1044. No DDL or
-seed changes were applied to the existing database.
-Consequently, migration, seed, analytics comparison, and live acceptance
-against the authoritative DDL are **not verified**.
-
-| Validation | Result |
+| Area | Verified result |
 |---|---|
-| Local unit suite | 21 tests passed |
-| Python compilation | Passed |
-| `git diff --check` | Passed |
-| Connection to configured MySQL | Connected to MySQL 8.0.46; confirmed the current database is the older `concerthub_test_squad18` schema |
-| Authoritative DDL migration | Blocked: app account cannot create `concerthub_lab3_test` (error 1044) |
-| AID 100-seat seed | Not run |
-| Six supplied business queries | Not run |
-| Latest-schema MySQL acceptance | Pending isolated database provisioning |
+| Seed row counts | Users 4; Concerts 4; Seats 100; ConcertSeats 400; Orders 20; Payments 18; Refunds 2; Tickets 31; TicketDeliveries 32; ScanLogs 18; DocumentSequences 2; **total 631**, matching the AID report |
+| Order states | 14 PAID; 2 REFUNDED; 2 FAILED; 1 EXPIRED; 1 PENDING |
+| Application home page | App opened and showed two ON_SALE concerts with 94 available seats |
+| Successful mock payment | Acoustic Sessions, block B, row E, seat 6; TRY 500; “Payment successful (simulation)” appeared with a QR-code ticket and PDF download button |
+| Empty MySQL password | The app rejects an empty `MYSQL_PASSWORD` and displays “Live ticketing is temporarily unavailable” |
+
+The four staff accounts in the AID seed have placeholder password hashes and
+cannot sign in. `scripts/seed_demo_staff.py` accepts only
+`127.0.0.1:3307`.
+
+## Not yet verified
+
+- Declined mock payment.
+- `receipt_no` generation and `SENT` `TicketDeliveries` row contents.
+- Admin **Resend** and refund flows.
+- Staff sign-in with usable credentials.
+- The six supplied business queries and comparison with the AID report.
+- Reservation concurrency and the 500-seat limit test.
+- User-facing 1062 and 1451 error-message demos.
+- Unit tests.
+- MySQL Workbench connection/profile.
 
 ## Historical acceptance run — older schema
 
@@ -37,6 +38,11 @@ previous acceptance run reported 16 passing tests against
 not the current authoritative-schema test target. Those results do not prove
 the current DDL or AID package has passed live MySQL testing.
 
+An earlier attempt to provision `concerthub_lab3_test` was denied with MySQL
+error 1044. That provisioning issue was resolved for the separate local
+MySQL 8.0.46 target verified above; the older `concerthub_test_squad18` results
+remain historical only.
+
 That older run covered connectivity and views, service CRUD, staff roles,
 reservation locking, mock payment and ticket paths, gate scans, analytics,
 and Streamlit portal rendering. The exact foreign-key error codes returned by
@@ -44,17 +50,7 @@ that server were 1217/1216 rather than the specifically requested 1451/1452.
 This historical difference must not be reported as a verified latest-schema
 acceptance result.
 
-## Required next steps
-
-1. Have a DBA provision a separate empty MySQL 8 test database and grant the
-   migration operator the necessary privileges.
-2. Verify the target host, port, and database before running any destructive
-   DDL or seed.
-3. Apply the authoritative DDL and AID seed only in that isolated database.
-4. Run all six business queries and compare their output with the AID report.
-5. Run live acceptance checks for payment, ticket/PDF issuance, refund policy
-   and `LATE_PAYMENT`, delivery retries, gate validation, role checks,
-   500-seat enforcement, and atomic two-seat concurrency.
+## Safe test reminders
 
 Never run the authoritative DDL or the fixed AID seed against a populated or
 shared database. The source DDL begins with `DROP DATABASE`; the AID seed is
