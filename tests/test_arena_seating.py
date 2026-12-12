@@ -83,6 +83,48 @@ class ArenaSeatingTests(unittest.TestCase):
         self.assertEqual(real_positions[104]["seat_no"], 3)
         self.assertEqual(real_positions[104]["price"], Decimal("2300.00"))
 
+    def test_admin_map_exposes_only_real_inventory_and_configurable_positions(self):
+        inventory = [
+            {
+                "seat_id": 501,
+                "concert_seat_id": None,
+                "block": "001",
+                "row_no": 1,
+                "seat_no": 1,
+                "price": None,
+                "seat_status": "UNASSIGNED",
+                "is_active": True,
+            },
+            {
+                "seat_id": 502,
+                "concert_seat_id": 601,
+                "block": "001",
+                "row_no": 1,
+                "seat_no": 2,
+                "price": Decimal("125.00"),
+                "seat_status": "SOLD",
+                "is_active": True,
+            },
+        ]
+
+        positions, unplaced = build_arena_seats(inventory, admin_mode=True)
+        by_location = {
+            (seat["block"], seat["row_no"], seat["seat_no"]): seat
+            for seat in positions
+        }
+        existing_unassigned = by_location[("001", 1, 1)]
+        sold = by_location[("001", 1, 2)]
+        empty = by_location[("001", 1, 3)]
+
+        self.assertEqual(unplaced, [])
+        self.assertEqual(existing_unassigned["physical_seat_id"], 501)
+        self.assertTrue(existing_unassigned["admin_selectable"])
+        self.assertEqual(sold["seat_id"], 601)
+        self.assertFalse(sold["admin_selectable"])
+        self.assertIsNone(empty["physical_seat_id"])
+        self.assertTrue(empty["admin_selectable"])
+        self.assertIsNone(empty["price"])
+
     def test_selectability_and_seat_labels_follow_database_status(self):
         self.assertTrue(is_seat_selectable("AVAILABLE"))
         self.assertFalse(is_seat_selectable("HELD"))

@@ -19,6 +19,11 @@ from reportlab.lib.styles import ParagraphStyle
 
 MAX_QR_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_QR_IMAGE_PIXELS = 20_000_000
+TICKET_ENTRY_NOTICE = (
+    "Please download this PDF or take a screenshot and keep your ticket safe. "
+    "Lost tickets cannot be used for entry. At the gate, you may present either "
+    "the QR code or the ticket number printed on your ticket for validation."
+)
 
 
 def create_qr_image(token: str) -> Image.Image:
@@ -227,3 +232,15 @@ def _draw_ticket_page(
     pdf.setFillColor(purple)
     pdf.setFont(bold_font, 9)
     pdf.drawCentredString(page_width / 2, 75, str(ticket["serial_no"]))
+    pdf.setFillColor(HexColor("#fff1f2"))
+    pdf.roundRect(margin, 8, page_width - 2 * margin, 47, 7, fill=1, stroke=0)
+    _draw_paragraph(
+        pdf,
+        TICKET_ENTRY_NOTICE,
+        margin + 8,
+        47,
+        page_width - 2 * margin - 16,
+        regular_font,
+        7,
+        HexColor("#591D39"),
+    )

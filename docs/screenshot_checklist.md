@@ -15,10 +15,10 @@ details, QR tokens, full ticket serials, or unmasked personal information.
 | 1 | Customer concert discovery | `[DEMO]` concerts and the customer-facing inventory page; no database diagnostics or acceptance fixtures | Browser-inspected; image not saved |
 | 2 | Customer arena map | Single arena with stage, front/middle sections, side/rear stands, gray unmapped positions, live status legend, and compact selection summary | Browser-inspected after redesign; image not saved |
 | 3 | Guest reservation / confirmation | Reservation countdown and training payment/ticket result; use test contact data and label payment as simulated | Not captured |
-| 4 | ADMIN concert management | Create/edit/archive controls and a successful test-only CRUD result | Portal render and live form CRUD tested; image not saved |
+| 4 | ADMIN concert and seat management | Four target concerts, clickable section labels for shared pricing, and individual-seat pricing; acceptance history remains accessible in Orders/Gate | Block-selection screenshot not captured |
 | 5 | ADMIN Database Diagnostics | MySQL version/schema/object checks visible to ADMIN | AppTest role gating passed; browser image not saved |
 | 6 | FINANCE dashboard | Live KPIs, revenue-by-concert and seat-occupancy charts, with test-data notice | Browser-inspected; image not saved |
-| 7 | FINANCE sales/refund report | Readable report sourced from MySQL views; avoid customer PII | Portal render tested; image not saved |
+| 7 | FINANCE live revenue data | Sales report and historical refund KPI sourced from MySQL views; no refund processing/report section | Portal render tested; image not saved |
 | 8 | GATE_STAFF scan and history | Validation result and entry history using a redacted test ticket identifier | Portal render and live scan flow tested; image not saved |
 | 9 | MySQL Workbench connection | Successful test connection and `SELECT VERSION(), @@port, DATABASE()` output | GUI profile/connection not yet completed |
 | 10 | Test result evidence | Actual acceptance runner output and the exact FK errno variance (1217/1216 observed; 1451/1452 not observed) | Results documented; terminal image not saved |

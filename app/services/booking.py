@@ -14,11 +14,13 @@ from app.database import connection_scope, fetch_all, fetch_one, transaction
 SERIAL_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
-def list_concerts() -> list[dict[str, Any]]:
+def list_concerts(*, include_acceptance: bool = True) -> list[dict[str, Any]]:
     return fetch_all(
         "SELECT concert_id, title, description, event_datetime, doors_open_time, "
         "sales_start, sales_end, max_seats_per_order, hold_duration_minutes, "
-        "refund_policy_text, status FROM Concerts ORDER BY event_datetime"
+        "refund_policy_text, status FROM Concerts "
+        + ("" if include_acceptance else "WHERE title NOT LIKE 'Acceptance %' ")
+        + "ORDER BY event_datetime"
     )
 
 
@@ -37,7 +39,7 @@ def list_public_concerts() -> list[dict[str, Any]]:
         "FROM Concerts AS concert "
         "WHERE concert.title NOT LIKE 'Acceptance %' "
         "AND concert.event_datetime >= NOW() "
-        "AND concert.status <> 'CANCELLED' "
+        "AND concert.status = 'ON_SALE' "
         "ORDER BY concert.event_datetime"
     )
 
@@ -244,12 +246,12 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
                         )
                     if outcome == "SUCCESS":
                         cursor.execute(
-                            "UPDATE Payments SET status='SUCCESS', "
-                            "external_payment_id=%s, completed_at=NOW() "
+                            "UPDATE Payments SET status='FAILURE', "
+                            "error_code='TRAINING_PAYMENT_AFTER_EXPIRY', completed_at=NOW() "
                             "WHERE payment_id=%s",
-                            (f"TRAINING-{uuid.uuid4()}", payment["payment_id"]),
+                            (payment["payment_id"],),
                         )
-                        return "LATE_PAYMENT"
+                        return "EXPIRED"
                     cursor.execute(
                         "UPDATE Payments SET status='FAILURE', "
                         "error_code='TRAINING_SIMULATED_FAILURE', completed_at=NOW() "
@@ -273,12 +275,12 @@ def process_training_payment(order_id: str, outcome: str = "SUCCESS") -> str:
                         return "EXPIRED"
                     if outcome == "SUCCESS":
                         cursor.execute(
-                            "UPDATE Payments SET status='SUCCESS', "
-                            "external_payment_id=%s, completed_at=NOW() "
+                            "UPDATE Payments SET status='FAILURE', "
+                            "error_code='TRAINING_PAYMENT_AFTER_EXPIRY', completed_at=NOW() "
                             "WHERE payment_id=%s",
-                            (f"TRAINING-{uuid.uuid4()}", payment["payment_id"]),
+                            (payment["payment_id"],),
                         )
-                        return "LATE_PAYMENT"
+                        return "EXPIRED"
                     cursor.execute(
                         "UPDATE Payments SET status='FAILURE', "
                         "error_code='TRAINING_SIMULATED_FAILURE', completed_at=NOW() "

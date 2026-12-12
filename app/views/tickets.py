@@ -4,7 +4,11 @@ from typing import Any
 
 import streamlit as st
 
-from app.services.tickets import build_ticket_pdf, create_qr_image
+from app.services.tickets import (
+    TICKET_ENTRY_NOTICE,
+    build_ticket_pdf,
+    create_qr_image,
+)
 from app.views.arena import seat_row_label, ticket_category
 
 
@@ -23,6 +27,7 @@ def render_ticket_cards(order: dict[str, Any], key_suffix: str) -> None:
 
     pdf_order = {**order, "tickets": tickets}
     st.markdown("#### Your digital tickets")
+    st.warning(TICKET_ENTRY_NOTICE)
     for ticket_number, ticket in enumerate(tickets, start=1):
         with st.container(border=True):
             details, code = st.columns([3, 1.2], gap="medium")

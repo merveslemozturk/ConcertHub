@@ -1,6 +1,7 @@
 """English-language Streamlit application for ConcertHub."""
 
 import base64
+from decimal import Decimal
 from html import escape
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ from app.database import (
     schema_status,
 )
 from app.services import admin, analytics, booking, gate
+from app.services.artwork import save_concert_image
 from app.services.auth import (
     Actor,
     AuthorizationError,
@@ -32,8 +34,13 @@ from app.services.auth import (
     require_role,
 )
 from app.services.tickets import decode_qr_image
-from app.views.arena import render_arena_seat_picker
-from app.views.home import render_home
+from app.views.arena import (
+    render_admin_seat_map,
+    render_arena_seat_picker,
+    seat_row_label,
+    ticket_category,
+)
+from app.views.home import FALLBACK_IMAGE, concert_image_path, render_home
 from app.views.tickets import render_ticket_cards
 
 st.set_page_config(
@@ -78,37 +85,69 @@ def _actor() -> Actor | None:
     return Actor(saved["user_id"], saved["full_name"], saved["role"])
 
 
+def _logo_data_uri() -> str:
+    logo_path = Path(__file__).resolve().parent / "assets" / "images" / "concerthub-logo.svg"
+    logo_data = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+    return f"data:image/svg+xml;base64,{logo_data}"
+
+
 def _login_panel() -> None:
-    with st.sidebar.form("staff_login"):
-        st.subheader("Staff sign in")
-        email = st.text_input("Staff email")
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Sign in", width="stretch")
-    if submitted:
-        try:
-            actor = authenticate(email, password)
-            if actor is None:
-                st.sidebar.error("Invalid credentials or inactive staff account.")
-            else:
-                st.session_state.staff_actor = {
-                    "user_id": actor.user_id,
-                    "full_name": actor.full_name,
-                    "role": actor.role,
-                }
-                st.rerun()
-        except Exception as error:
-            if isinstance(error, DatabaseConfigurationError):
-                message = (
-                    "Staff sign-in is temporarily unavailable. "
-                    "Please contact the event administrator."
-                )
-            elif getattr(error, "errno", None) in (1045, 2003, 2005):
-                message = "Staff sign-in could not connect right now. Please try again later."
-            elif getattr(error, "errno", None) is not None:
-                message = friendly_database_error(error)
-            else:
-                message = str(error)
-            st.sidebar.error(message)
+    logo_uri = _logo_data_uri()
+    with st.container(key="auth-card"):
+        st.markdown(
+            "<div class='auth-brand'>"
+            f"<img src='{logo_uri}' alt='ConcertHub logo'/>"
+            "<span>ConcertHub</span></div>"
+            "<h1 class='auth-heading'>Welcome back</h1>"
+            "<p class='auth-copy'>Sign in to your staff workspace.</p>",
+            unsafe_allow_html=True,
+        )
+        with st.form("staff_login"):
+            email = st.text_input("Email", key="staff-login-email")
+            password = st.text_input(
+                "Password",
+                type="password",
+                key="staff-login-password",
+            )
+            submitted = st.form_submit_button(
+                "Sign In",
+                type="primary",
+                width="stretch",
+            )
+        if submitted:
+            try:
+                actor = authenticate(email, password)
+                if actor is None:
+                    st.error("We couldn't verify those details. Please try again.")
+                else:
+                    st.session_state.staff_actor = {
+                        "user_id": actor.user_id,
+                        "full_name": actor.full_name,
+                        "role": actor.role,
+                    }
+                    st.session_state["main_navigation"] = {
+                        "ADMIN": "Admin portal",
+                        "FINANCE": "Finance portal",
+                        "GATE_STAFF": "Gate staff portal",
+                    }[actor.role]
+                    st.success("Signed in successfully. Opening your workspace…")
+                    st.rerun()
+            except Exception as error:
+                _show_error(error)
+
+        st.markdown(
+            "<p class='auth-account-note'>"
+            "Customer accounts are not required for ticket purchases."
+            "</p>",
+            unsafe_allow_html=True,
+        )
+        if st.button(
+            "Continue as Guest",
+            key="guest-checkout-from-login",
+            width="stretch",
+        ):
+            st.session_state["main_navigation"] = "Concert discovery"
+            st.rerun()
 
 
 @st.fragment(run_every="5s")
@@ -144,6 +183,7 @@ def _guest_discovery() -> None:
         return
 
     concert = concerts_by_id[selected_id]
+    st.warning("All concert ticket sales are final and non-refundable.")
     st.markdown(
         f"""
         <div class="home-section-heading">
@@ -157,6 +197,7 @@ def _guest_discovery() -> None:
     )
     if st.button("← Back to upcoming concerts", key="back-to-concerts"):
         st.session_state.pop("selected_concert_id", None)
+        st.session_state.pop(f"reservation-form-open-{selected_id}", None)
         st.rerun()
     try:
         seats = booking.seat_status(selected_id)
@@ -171,37 +212,221 @@ def _guest_discovery() -> None:
         selected_id,
         int(concert["max_seats_per_order"]),
     )
-    with st.form("reserve_seats"):
-        customer_name = st.text_input(
-            "Full name", key=f"reservation-name-{selected_id}"
-        )
-        customer_email = st.text_input(
-            "Email address", key=f"reservation-email-{selected_id}"
-        )
-        customer_phone = st.text_input(
-            "Phone number",
-            placeholder="+905551234567",
-            key=f"reservation-phone-{selected_id}",
-        )
-        submitted = st.form_submit_button(
-            "Reserve selected seats",
-            type="primary",
-            disabled=not selected_ids,
-        )
-    if submitted:
-        try:
-            order_id = booking.reserve_seats(
-                selected_id, selected_ids, customer_name, customer_email, customer_phone
+    reservation_form_key = f"reservation-form-open-{selected_id}"
+    if st.session_state.get(reservation_form_key):
+        with st.form("reserve_seats"):
+            customer_name = st.text_input(
+                "Full name", key=f"reservation-name-{selected_id}"
             )
-            st.session_state.pending_order = {
-                "order_id": order_id,
-                "email": customer_email.strip(),
-            }
-            st.success("Seats are reserved in MySQL. Complete the clearly labelled training payment below.")
-        except Exception as error:
-            _show_error(error)
+            customer_email = st.text_input(
+                "Email address", key=f"reservation-email-{selected_id}"
+            )
+            customer_phone = st.text_input(
+                "Phone number",
+                placeholder="+905551234567",
+                key=f"reservation-phone-{selected_id}",
+            )
+            submitted = st.form_submit_button(
+                "Reserve selected seats",
+                type="primary",
+                disabled=not selected_ids,
+            )
+        if submitted:
+            try:
+                order_id = booking.reserve_seats(
+                    selected_id, selected_ids, customer_name, customer_email, customer_phone
+                )
+                concert_index = next(
+                    (
+                        index
+                        for index, row in enumerate(concerts)
+                        if int(row["concert_id"]) == selected_id
+                    ),
+                    0,
+                )
+                image_path = concert_image_path(selected_id, concert_index)
+                seat_details = [
+                    {
+                        "block": str(seat["block"]),
+                        "row_no": int(seat["row_no"]),
+                        "row_label": seat_row_label(int(seat["row_no"])),
+                        "seat_no": int(seat["seat_no"]),
+                        "category": ticket_category(str(seat["block"])),
+                        "price": str(seat["price"]),
+                    }
+                    for seat in seats
+                    if int(seat["concert_seat_id"]) in selected_ids
+                ]
+                st.session_state.pending_order = {
+                    "order_id": order_id,
+                    "email": customer_email.strip(),
+                    "concert_title": str(concert["title"]),
+                    "event_datetime": concert["event_datetime"],
+                    "image_path": str(image_path),
+                    "seat_details": seat_details,
+                }
+                st.session_state.pop(reservation_form_key, None)
+                st.success("Seats are reserved in MySQL. Complete the clearly labelled training payment below.")
+            except Exception as error:
+                _show_error(error)
 
     _checkout_panel()
+
+
+def _render_checkout_progress(current_step: int) -> None:
+    steps = ("Seat Selection", "Payment", "Ticket")
+    markup = ['<div class="checkout-progress" aria-label="Checkout progress">']
+    for index, label in enumerate(steps, start=1):
+        state = "complete" if index < current_step else (
+            "current" if index == current_step else "upcoming"
+        )
+        marker = "✓" if state == "complete" else f"{index:02d}"
+        markup.append(
+            f'<div class="checkout-step {state}">'
+            f'<span class="checkout-step-marker">{marker}</span>'
+            f'<span class="checkout-step-label">{escape(label)}</span>'
+            "</div>"
+        )
+        if index < len(steps):
+            connector = "complete" if index < current_step else ""
+            markup.append(f'<span class="checkout-connector {connector}"></span>')
+    markup.append("</div>")
+    st.markdown("".join(markup), unsafe_allow_html=True)
+
+
+def _render_checkout_summary(pending: dict[str, Any], order: dict[str, Any] | None) -> None:
+    order = order or {}
+    title = str(
+        order.get("concert_title")
+        or pending.get("concert_title")
+        or "Concert"
+    )
+    event_time = order.get("event_datetime") or pending.get("event_datetime")
+    event_label = (
+        event_time.strftime("%A, %d %B %Y · %H:%M")
+        if hasattr(event_time, "strftime")
+        else "Event date not available"
+    )
+    image_path = Path(str(pending.get("image_path") or FALLBACK_IMAGE))
+    if not image_path.is_file():
+        image_path = FALLBACK_IMAGE
+    seat_details = order.get("tickets") or pending.get("seat_details") or []
+    seat_rows = []
+    for seat in seat_details:
+        block = str(seat.get("block") or "—")
+        row_no = int(seat["row_no"])
+        row_label = str(
+            seat.get("row_label") or seat_row_label(row_no)
+        )
+        seat_no = int(seat["seat_no"])
+        category = str(seat.get("category") or ticket_category(block))
+        price_value = seat.get("price", seat.get("price_paid"))
+        price_label = (
+            f"TRY {Decimal(str(price_value)):,.2f}"
+            if price_value is not None
+            else "Price unavailable"
+        )
+        seat_rows.append(
+            '<div class="checkout-seat-row">'
+            "<div>"
+            f"<strong>{escape(block)} · Row {escape(row_label)} · Seat {seat_no}</strong>"
+            f"<small>{escape(category)}</small>"
+            "</div>"
+            f"<strong>{escape(price_label)}</strong>"
+            "</div>"
+        )
+    seats_markup = "".join(seat_rows) or (
+        '<p class="checkout-empty-seats">Seat details are unavailable in this session.</p>'
+    )
+    order_total = order.get("order_total")
+    total_label = (
+        f"TRY {Decimal(str(order_total)):,.2f}"
+        if order_total is not None
+        else "Amount unavailable"
+    )
+    seat_count = int(order.get("seat_count") or len(seat_details))
+
+    with st.container(key="checkout-order-card", border=True):
+        image_column, event_column = st.columns([0.85, 1.65], vertical_alignment="center")
+        with image_column:
+            st.image(str(image_path), width="stretch")
+        with event_column:
+            st.markdown(
+                f"""
+                <p class="checkout-eyebrow">ORDER SUMMARY · {seat_count} TICKET(S)</p>
+                <h3 class="checkout-event-title">{escape(title)}</h3>
+                <p class="checkout-event-date">{escape(event_label)}</p>
+                <p class="checkout-artist-note">
+                  Concert artwork is illustrative.
+                </p>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.warning("All concert ticket sales are final and non-refundable.")
+        st.markdown(
+            f'<div class="checkout-seat-list">{seats_markup}</div>'
+            '<div class="checkout-total-row">'
+            "<span>Total payment</span>"
+            f"<strong>{escape(total_label)}</strong>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def _render_training_payment(pending: dict[str, Any]) -> None:
+    with st.container(key="checkout-payment-card", border=True):
+        st.markdown(
+            """
+            <p class="checkout-eyebrow">STEP 2 OF 3</p>
+            <h3 class="checkout-payment-title">Payment</h3>
+            <div class="checkout-training-note">
+              <strong>Training payment only</strong>
+              <span>This simulates a result in MySQL. No card details are collected
+              and no payment provider is contacted.</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="checkout-order-reference">'
+            "<span>ORDER REFERENCE</span>"
+            f"<strong>{escape(str(pending['order_id']))}</strong>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        _reservation_countdown(pending["order_id"], pending["email"])
+        if st.button("Start training payment", key="start-training-payment"):
+            try:
+                status = booking.prepare_training_payment(pending["order_id"])
+                if status == "INITIATED":
+                    st.success("Payment attempt created in MySQL. Choose an outcome below.")
+                else:
+                    st.warning("The reservation expired before a payment could be started.")
+            except Exception as error:
+                _show_error(error)
+        with st.container(key="checkout-payment-outcome"):
+            outcome = st.radio(
+                "Training payment outcome",
+                ("SUCCESS", "FAILURE"),
+                horizontal=True,
+                key="training_payment_outcome",
+            )
+        if st.button(
+            "Record training payment",
+            type="primary",
+            key="record-training-payment",
+        ):
+            try:
+                status = booking.process_training_payment(pending["order_id"], outcome)
+                if status == "PAID":
+                    st.session_state["checkout_success_order_id"] = pending["order_id"]
+                    st.rerun()
+                elif status == "FAILED":
+                    st.warning("Training payment failure recorded; the order and seats were released.")
+                else:
+                    st.warning("The reservation expired before payment; no tickets were issued.")
+            except Exception as error:
+                _show_error(error)
 
 
 def _checkout_panel() -> None:
@@ -215,59 +440,29 @@ def _checkout_panel() -> None:
     except Exception as error:
         _show_error(error)
         return
+
     if existing_order and existing_order["order_status"] == "PAID":
-        st.success("Payment successful. Your tickets are ready.")
+        _render_checkout_progress(3)
+        _render_checkout_summary(pending, existing_order)
+        if st.session_state.get("checkout_success_order_id") == pending["order_id"]:
+            st.session_state.pop("checkout_success_order_id", None)
+            st.success(
+                "Payment result recorded in MySQL. Your digital tickets are shown below."
+            )
+        else:
+            st.success(
+                "Payment successful. Your digital tickets are shown below."
+            )
         render_ticket_cards(existing_order, "checkout")
         return
 
-    st.divider()
-    st.subheader("Reservation and payment")
-    st.code(pending["order_id"], language=None)
-    _reservation_countdown(pending["order_id"], pending["email"])
-    st.warning(
-        "Training payment only: this simulates a payment result in MySQL. "
-        "No card details are collected and no payment provider is contacted."
-    )
-    if st.button("Start training payment"):
-        try:
-            status = booking.prepare_training_payment(pending["order_id"])
-            if status == "INITIATED":
-                st.success("Payment attempt created in MySQL. Choose an outcome below.")
-            else:
-                st.warning("The reservation expired before a payment could be started.")
-        except Exception as error:
-            _show_error(error)
-    outcome = st.radio(
-        "Training payment outcome", ("SUCCESS", "FAILURE"), horizontal=True,
-        key="training_payment_outcome",
-    )
-    if st.button("Record training payment", type="primary"):
-        try:
-            status = booking.process_training_payment(pending["order_id"], outcome)
-            if status == "PAID":
-                st.success("Training payment recorded; tickets were created in MySQL.")
-                order = booking.guest_order(
-                    pending["order_id"], pending["email"]
-                )
-                if order and order["order_status"] == "PAID" and order["tickets"]:
-                    render_ticket_cards(order, "checkout")
-                else:
-                    st.error(
-                        "Payment was recorded, but active tickets could not be loaded. "
-                        "Use Find my order to retrieve the confirmation."
-                    )
-            elif status == "FAILED":
-                st.warning("Training payment failure recorded; the order and seats were released.")
-            elif status == "LATE_PAYMENT":
-                st.warning(
-                    "A late training payment was recorded. No ticket was issued; "
-                    "an ADMIN must process the LATE_PAYMENT refund."
-                )
-            else:
-                st.warning("The reservation expired before payment; no tickets were issued.")
-        except Exception as error:
-            _show_error(error)
-    st.caption("Order and ticket confirmation are also available using the guest lookup form below.")
+    st.markdown("## Checkout")
+    _render_checkout_progress(2)
+    summary_column, payment_column = st.columns([1.15, 0.9], gap="large")
+    with summary_column:
+        _render_checkout_summary(pending, existing_order)
+    with payment_column:
+        _render_training_payment(pending)
 
 
 def _guest_order_lookup() -> None:
@@ -330,7 +525,7 @@ def _render_analytics(actor: Actor) -> None:
         ("Available Seats", f"{int(totals['available_seats']):,}"),
         ("Held Seats", f"{int(totals['held_seats']):,}"),
         ("Occupancy Rate", f"{occupancy:.1f}%"),
-        ("Total Refunds", f"TRY {totals['refunded_amount']:,.2f}"),
+        ("Historical Refunds", f"TRY {totals['refunded_amount']:,.2f}"),
     ]
     for start in range(0, len(metrics), 4):
         columns = st.columns(min(4, len(metrics) - start))
@@ -395,17 +590,10 @@ def _finance_portal(actor: Actor) -> None:
     if refresh.button("Refresh live data"):
         st.rerun()
     _render_analytics(actor)
-    sales_tab, refunds_tab = st.tabs(["Sales report", "Refund report"])
-    with sales_tab:
-        try:
-            st.dataframe(pd.DataFrame(analytics.dashboard_data(actor)), width="stretch")
-        except Exception as error:
-            _show_error(error)
-    with refunds_tab:
-        try:
-            st.dataframe(pd.DataFrame(analytics.refund_report(actor)), width="stretch")
-        except Exception as error:
-            _show_error(error)
+    try:
+        st.dataframe(pd.DataFrame(analytics.dashboard_data(actor)), width="stretch")
+    except Exception as error:
+        _show_error(error)
 
 
 def _concert_form(actor: Actor, concert: dict[str, Any] | None = None) -> None:
@@ -472,9 +660,7 @@ def _concert_form(actor: Actor, concert: dict[str, Any] | None = None) -> None:
             "Reservation hold (minutes)", min_value=1, max_value=60,
             value=int(defaults.get("hold_duration_minutes", 10)),
         )
-        refund_text = st.text_area(
-            "Refund policy", value=defaults.get("refund_policy_text") or ""
-        )
+        st.info("Concert tickets are non-refundable. All sales are final.")
         current_status = defaults.get("status", "DRAFT")
         statuses = ["DRAFT", "ON_SALE", "CLOSED"]
         if current_status == "CANCELLED":
@@ -494,7 +680,7 @@ def _concert_form(actor: Actor, concert: dict[str, Any] | None = None) -> None:
             "sales_end": datetime.combine(sales_end_date, sales_end_time),
             "max_seats_per_order": int(max_seats),
             "hold_duration_minutes": int(hold_minutes),
-            "refund_policy_text": refund_text.strip() or None, "status": status,
+            "refund_policy_text": admin.NON_REFUNDABLE_POLICY, "status": status,
         }
         try:
             if is_edit:
@@ -507,17 +693,210 @@ def _concert_form(actor: Actor, concert: dict[str, Any] | None = None) -> None:
             _show_error(error)
 
 
+def _concert_artwork_panel(
+    actor: Actor,
+    concert: dict[str, Any],
+    concert_index: int,
+) -> None:
+    concert_id = int(concert["concert_id"])
+    st.subheader("Concert artwork")
+    image_path = concert_image_path(concert_id, concert_index)
+    st.image(str(image_path), width="stretch")
+    st.caption(
+        "Upload a concert image (JPG, PNG, or WEBP; up to 5 MB). "
+        "The image is stored on this application host and is not written to MySQL."
+    )
+    uploaded_image = st.file_uploader(
+        "Choose image",
+        type=["jpg", "jpeg", "png", "webp"],
+        key=f"concert-artwork-{concert_id}",
+    )
+    if st.button(
+        "Save concert image",
+        key=f"save-concert-artwork-{concert_id}",
+        disabled=uploaded_image is None,
+    ):
+        try:
+            if uploaded_image is None:
+                raise ValueError("Choose an image before saving.")
+            save_concert_image(actor, concert_id, uploaded_image.getvalue())
+            st.success("Concert image saved for this event.")
+            st.rerun()
+        except Exception as error:
+            _show_error(error)
+
+
+def _admin_seat_pricing(actor: Actor, concert: dict[str, Any]) -> None:
+    concert_id = int(concert["concert_id"])
+    inventory = admin.list_arena_inventory(actor, concert_id)
+    assigned = [
+        row for row in inventory
+        if row["concert_seat_id"] is not None
+    ]
+    available = [
+        row for row in assigned
+        if row["seat_status"] == "AVAILABLE"
+    ]
+    available_prices = [Decimal(str(row["price"])) for row in available]
+    configured_column, available_column, starting_column = st.columns(3)
+    configured_column.metric("Seats configured", len(assigned))
+    available_column.metric("Available seats", len(available))
+    starting_column.metric(
+        "Public starting price",
+        f"TRY {min(available_prices):,.2f}" if available_prices else "Unavailable",
+    )
+    st.caption(
+        "The starting price is the lowest available seat price; prices are managed per seat."
+    )
+
+    map_column, editor_column = st.columns([4, 1.35], gap="medium")
+    with map_column:
+        selected_positions, _ = render_admin_seat_map(inventory, concert_id)
+
+    with editor_column:
+        with st.container(border=True):
+            st.subheader("Seat pricing")
+            if not selected_positions:
+                st.info(
+                    "Click a block label to select its configurable seats, or click "
+                    "individual chairs to select them."
+                )
+            else:
+                st.markdown(f"**{len(selected_positions)} seats selected**")
+                labels = [
+                    (
+                        f"{seat['block']} · "
+                        f"{seat_row_label(int(seat['row_no']))}{seat['seat_no']}"
+                    )
+                    for seat in selected_positions
+                ]
+                visible_labels = ", ".join(labels[:10])
+                if len(labels) > 10:
+                    visible_labels += f" and {len(labels) - 10} more"
+                st.caption(visible_labels)
+
+                current_prices = [
+                    Decimal(str(seat["price"]))
+                    for seat in selected_positions
+                    if seat["seat_id"] is not None
+                ]
+                initial_price = (
+                    float(current_prices[0])
+                    if current_prices
+                    and len(current_prices) == len(selected_positions)
+                    and len(set(current_prices)) == 1
+                    else 0.0
+                )
+                fingerprint_key = f"admin-arena-price-selection-{concert_id}"
+                price_key = f"admin-arena-batch-price-{concert_id}"
+                fingerprint = tuple(sorted(
+                    seat["admin_token"] for seat in selected_positions
+                ))
+                if st.session_state.get(fingerprint_key) != fingerprint:
+                    st.session_state[price_key] = initial_price
+                    st.session_state[fingerprint_key] = fingerprint
+                if current_prices:
+                    st.caption(
+                        "Current price varies across selected seats."
+                        if len(set(current_prices)) > 1
+                        else f"Current assigned-seat price · TRY {current_prices[0]:,.2f}"
+                    )
+                price = st.number_input(
+                    "Price per selected seat (TRY)",
+                    min_value=0.0,
+                    step=10.0,
+                    key=price_key,
+                )
+                if st.button(
+                    f"Apply price to {len(selected_positions)} seat(s)",
+                    key=f"apply-arena-price-{concert_id}",
+                    type="primary",
+                    width="stretch",
+                ):
+                    operations = []
+                    for seat in selected_positions:
+                        if seat["seat_id"] is not None:
+                            operations.append(
+                                {
+                                    "kind": "REPRICE",
+                                    "concert_seat_id": seat["seat_id"],
+                                }
+                            )
+                        elif seat["physical_seat_id"] is not None:
+                            operations.append(
+                                {
+                                    "kind": "ASSIGN",
+                                    "seat_id": seat["physical_seat_id"],
+                                }
+                            )
+                        else:
+                            operations.append(
+                                {
+                                    "kind": "CREATE",
+                                    "block": seat["zone"],
+                                    "row_no": int(seat["row_no"]),
+                                    "seat_no": int(seat["seat_no"]),
+                                    "pos_x": int(round(float(seat["x"]))),
+                                    "pos_y": int(round(float(seat["y"]))),
+                                }
+                            )
+                    try:
+                        admin.apply_arena_seat_price(
+                            actor, concert_id, operations, price
+                        )
+                        st.success(
+                            f"Price applied to {len(selected_positions)} seat(s) in MySQL."
+                        )
+                        st.rerun()
+                    except Exception as error:
+                        _show_error(error)
+
+    with st.expander("Inventory details and seat maintenance"):
+        if assigned:
+            st.dataframe(pd.DataFrame(assigned), width="stretch", hide_index=True)
+        else:
+            st.info("No seats are assigned to this concert yet.")
+        manageable = [
+            row for row in assigned
+            if row["seat_status"] in ("AVAILABLE", "BLOCKED")
+        ]
+        if manageable:
+            chosen = st.selectbox(
+                "Seat to activate or archive",
+                manageable,
+                format_func=lambda row: (
+                    f"{row['concert_seat_id']} — {row['block']} "
+                    f"{row['row_no']}/{row['seat_no']} ({row['seat_status']})"
+                ),
+                key=f"seat-archive-{concert_id}",
+            )
+            activate = chosen["seat_status"] == "BLOCKED"
+            if st.button(
+                "Activate seat" if activate else "Archive seat",
+                key=f"seat-archive-action-{concert_id}",
+            ):
+                _run(
+                    lambda: admin.set_seat_active(
+                        actor, chosen["concert_seat_id"], activate
+                    ),
+                    "Seat status updated.",
+                )
+
+
 def _admin_portal(actor: Actor) -> None:
     st.title("Administration")
-    concerts_tab, seats_tab, orders_tab, refunds_tab, delivery_tab, staff_tab, diagnostics_tab = st.tabs(
+    st.caption(
+        "Concerts with preserved acceptance-test orders or entry logs are hidden "
+        "from concert and seat management. Their orders and gate history remain available."
+    )
+    concerts_tab, seats_tab, orders_tab, staff_tab, diagnostics_tab = st.tabs(
         [
-            "Concerts", "Seats & pricing", "Orders", "Refunds",
-            "Ticket delivery", "Staff", "Database Diagnostics",
+            "Concerts", "Seats & pricing", "Orders", "Staff", "Database Diagnostics",
         ]
     )
     with concerts_tab:
         try:
-            concerts = booking.list_concerts()
+            concerts = booking.list_concerts(include_acceptance=False)
             st.dataframe(pd.DataFrame(concerts), width="stretch", hide_index=True)
             st.subheader("Create concert")
             _concert_form(actor)
@@ -527,11 +906,19 @@ def _admin_portal(actor: Actor) -> None:
                     concerts, format_func=lambda row: f"{row['concert_id']} — {row['title']}",
                 )
                 _concert_form(actor, selected)
+                selected_index = next(
+                    (
+                        index for index, row in enumerate(concerts)
+                        if int(row["concert_id"]) == int(selected["concert_id"])
+                    ),
+                    0,
+                )
+                _concert_artwork_panel(actor, selected, selected_index)
                 col1, col2 = st.columns(2)
-                if col1.button("Cancel concert and initiate full training refunds"):
+                if col1.button("Cancel concert (no automatic refunds)"):
                     _run(
-                        lambda: admin.cancel_concert_and_refund(actor, selected["concert_id"]),
-                        "Concert cancelled; pending holds released and eligible paid orders refunded in MySQL.",
+                        lambda: admin.cancel_concert(actor, selected["concert_id"]),
+                        "Concert cancelled and pending holds released. Paid orders and payments were not changed.",
                     )
                 if col2.button("Delete concert (only when no dependent records exist)"):
                     _run(
@@ -543,73 +930,14 @@ def _admin_portal(actor: Actor) -> None:
 
     with seats_tab:
         try:
-            concerts = booking.list_concerts()
+            concerts = booking.list_concerts(include_acceptance=False)
             if concerts:
                 selected = st.selectbox(
                     "Concert inventory", concerts,
                     format_func=lambda row: f"{row['concert_id']} — {row['title']}",
                     key="seat_concert",
                 )
-                rows = admin.list_concert_seats(actor, selected["concert_id"])
-                st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
-                with st.form("new_seat"):
-                    st.subheader("Create a seat and assign it to this concert")
-                    block = st.text_input("Block")
-                    row_no = st.number_input("Row", min_value=1, step=1)
-                    seat_no = st.number_input("Seat number", min_value=1, step=1)
-                    x = st.number_input("Map X position", step=1)
-                    y = st.number_input("Map Y position", step=1)
-                    price = st.number_input("Price (TRY)", min_value=0.0, step=10.0)
-                    submitted = st.form_submit_button("Create and assign seat")
-                if submitted:
-                    try:
-                        seat_id = admin.create_seat(
-                            actor, block, int(row_no), int(seat_no), int(x), int(y)
-                        )
-                        admin.add_seat_to_concert(
-                            actor, selected["concert_id"], seat_id, price
-                        )
-                        st.success(f"Seat {seat_id} created and assigned.")
-                    except Exception as error:
-                        _show_error(error)
-                available = [row for row in rows if row["seat_status"] == "AVAILABLE"]
-                if available:
-                    chosen = st.selectbox(
-                        "Available seat to reprice", available,
-                        format_func=lambda row: (
-                            f"{row['concert_seat_id']} — {row['block']} "
-                            f"{row['row_no']}/{row['seat_no']}"
-                        ),
-                    )
-                    new_price = st.number_input("New price (TRY)", min_value=0.0, step=10.0)
-                    if st.button("Update seat price"):
-                        _run(
-                            lambda: admin.set_seat_price(
-                                actor, chosen["concert_seat_id"], new_price
-                            ),
-                            "Seat price updated.",
-                        )
-                manageable = [
-                    row for row in rows
-                    if row["seat_status"] in ("AVAILABLE", "BLOCKED")
-                ]
-                if manageable:
-                    chosen = st.selectbox(
-                        "Seat to activate or archive", manageable,
-                        format_func=lambda row: (
-                            f"{row['concert_seat_id']} — {row['block']} "
-                            f"{row['row_no']}/{row['seat_no']} ({row['seat_status']})"
-                        ),
-                        key="seat_archive_select",
-                    )
-                    activate = chosen["seat_status"] == "BLOCKED"
-                    if st.button("Activate seat" if activate else "Archive seat"):
-                        _run(
-                            lambda: admin.set_seat_active(
-                                actor, chosen["concert_seat_id"], activate
-                            ),
-                            "Seat status updated.",
-                        )
+                _admin_seat_pricing(actor, selected)
         except Exception as error:
             _show_error(error)
 
@@ -617,60 +945,6 @@ def _admin_portal(actor: Actor) -> None:
         try:
             orders = admin.list_orders(actor)
             st.dataframe(pd.DataFrame(orders), width="stretch", hide_index=True)
-        except Exception as error:
-            _show_error(error)
-
-    with refunds_tab:
-        try:
-            orders = admin.list_orders(actor)
-            eligible = [row for row in orders if row["payment_status"] == "SUCCESS"]
-            if eligible:
-                selected = st.selectbox(
-                    "Paid order", eligible,
-                    format_func=lambda row: (
-                        f"{row['order_id']} — {row['concert_title']} — "
-                        f"{row['order_status']}"
-                    ),
-                )
-                reason = st.selectbox(
-                    "Refund reason",
-                    ["CUSTOMER_REQUEST", "CONCERT_CANCELLED", "LATE_PAYMENT"],
-                )
-                if st.button("Process eligible training refund", type="primary"):
-                    _run(
-                        lambda: admin.create_refund(actor, selected["order_id"], reason),
-                        "Refund policy applied and refund recorded in MySQL. No external provider was contacted.",
-                    )
-            else:
-                st.info("No paid orders are available for refund processing.")
-        except Exception as error:
-            _show_error(error)
-
-    with delivery_tab:
-        st.warning(
-            "Training delivery queue only. No email or SMS provider is configured; "
-            "queued items remain PENDING and are not represented as sent."
-        )
-        try:
-            orders = admin.list_orders(actor)
-            paid = [row for row in orders if row["order_status"] == "PAID"]
-            if paid:
-                selected = st.selectbox(
-                    "Paid order for delivery queue", paid,
-                    format_func=lambda row: f"{row['order_id']} — {row['concert_title']}",
-                )
-                channel = st.selectbox("Channel", ["EMAIL", "SMS"])
-                destination = st.text_input(
-                    "Destination", value=selected["customer_email"] if channel == "EMAIL" else ""
-                )
-                if st.button("Queue training delivery"):
-                    _run(
-                        lambda: admin.create_training_delivery(
-                            actor, selected["order_id"], channel, destination
-                        ),
-                        "Delivery queued in MySQL as PENDING; it has not been sent.",
-                    )
-            st.dataframe(pd.DataFrame(admin.list_deliveries(actor)), width="stretch")
         except Exception as error:
             _show_error(error)
 
@@ -872,8 +1146,7 @@ if actor:
         del st.session_state["staff_actor"]
         st.rerun()
 else:
-    _login_panel()
-st.sidebar.caption("Staff access is role-restricted.")
+    st.sidebar.caption("Staff sign in is available from the top navigation.")
 
 pages = ["Concert discovery", "Find my order"]
 if actor is None:
@@ -887,16 +1160,15 @@ elif actor.role == "GATE_STAFF":
 
 with st.container(key="main-navigation"):
     navigation_columns = st.columns(
-        [2.4] + [1] * len(pages),
+        [2] + [1.35] * len(pages),
         vertical_alignment="center",
     )
     brand_column = navigation_columns[0]
     with brand_column:
-        logo_path = Path(__file__).resolve().parent / "assets" / "images" / "concerthub-logo.svg"
-        logo_data = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+        logo_uri = _logo_data_uri()
         st.markdown(
             "<div class='brand-lockup'>"
-            f"<img src='data:image/svg+xml;base64,{logo_data}' alt='ConcertHub logo'/>"
+            f"<img src='{logo_uri}' alt='ConcertHub logo'/>"
             "<span>ConcertHub</span></div>",
             unsafe_allow_html=True,
         )
@@ -926,6 +1198,8 @@ if page == "Concert discovery":
     _guest_discovery()
 elif page == "Find my order":
     _guest_order_lookup()
+elif page == "Staff sign in" and actor is None:
+    _login_panel()
 elif page == "Admin portal" and actor:
     _admin_portal(actor)
 elif page == "Finance portal" and actor:

@@ -9,6 +9,8 @@ from typing import Any
 
 import streamlit as st
 
+from app.services.artwork import uploaded_concert_image
+
 ASSET_DIRECTORY = Path(__file__).resolve().parents[1] / "assets"
 IMAGE_DIRECTORY = ASSET_DIRECTORY / "images"
 CARD_IMAGES = (
@@ -16,6 +18,14 @@ CARD_IMAGES = (
     IMAGE_DIRECTORY / "concert-stage-2.jpg",
 )
 FALLBACK_IMAGE = IMAGE_DIRECTORY / "concert-fallback.svg"
+
+
+def concert_image_path(concert_id: int, concert_index: int = 0) -> Path:
+    uploaded_image = uploaded_concert_image(concert_id)
+    if uploaded_image is not None:
+        return uploaded_image
+    image_path = CARD_IMAGES[concert_index % len(CARD_IMAGES)]
+    return image_path if image_path.is_file() else FALLBACK_IMAGE
 
 
 @lru_cache(maxsize=8)
@@ -29,7 +39,7 @@ def _image_data_uri(image_path: str) -> str:
 
 
 def _format_event_date(value: datetime) -> str:
-    return value.strftime("%A, %d %B %Y · %H:%M")
+    return value.strftime("%a, %d %b %Y · %H:%M")
 
 
 def render_home(concerts: list[dict[str, Any]]) -> int | None:
@@ -68,10 +78,8 @@ def render_home(concerts: list[dict[str, Any]]) -> int | None:
     selected_concert_id: int | None = None
     columns = st.columns(3, gap="large")
     for index, concert in enumerate(concerts):
-        image_path = CARD_IMAGES[index % len(CARD_IMAGES)]
-        if not image_path.is_file():
-            image_path = FALLBACK_IMAGE
         concert_id = int(concert["concert_id"])
+        image_path = concert_image_path(concert_id, index)
         with columns[index % len(columns)]:
             with st.container(key=f"concert-card-{concert_id}"):
                 st.image(
@@ -102,8 +110,6 @@ def render_home(concerts: list[dict[str, Any]]) -> int | None:
                       <p class="concert-card-description">{description}</p>
                       <div class="concert-card-meta">
                         <span><b>Date</b> {event_date}</span>
-                        <span><b>Genre</b> Not listed in database</span>
-                        <span><b>Venue</b> Not listed in database</span>
                       </div>
                       <div class="concert-price-row">
                         <div>
@@ -129,9 +135,8 @@ def render_home(concerts: list[dict[str, Any]]) -> int | None:
     st.markdown(
         """
         <p class="home-note">
-          Concert imagery is illustrative. Artist, genre, and venue information
-          appears only when provided by the event record. Starting prices and
-          available seat counts are read from live MySQL inventory.
+          Concert imagery is illustrative. Event details, starting prices, and
+          available seat counts are read from live MySQL records.
         </p>
         """,
         unsafe_allow_html=True,

@@ -137,18 +137,39 @@ sales.
   confirmation using order ID and email. Arena blocks, seat statuses, row/seat
   numbers and prices are read from MySQL; users select available seats by
   clicking them directly.
-- **Admin:** manage concerts, seats/prices, orders, staff activation, refund
-  operations, and training delivery queue records.
-- **Finance:** live KPI dashboard and sales/refund reports from MySQL views.
+- **Admin:** manage concerts, seats/prices, orders, and staff activation.
+  Block labels select a whole arena section; individual chairs remain selectable.
+- **Finance:** live KPI dashboard and sales reports from MySQL views. Existing
+  refund totals are read-only historical figures.
 - **Gate staff:** validate QR tokens or serial numbers manually, capture a QR
   with the browser camera, upload a QR image, and inspect entry history. Camera
   access depends on browser permission and camera hardware.
 
 The customer landing page uses the supplied palette, locally stored licensed
 concert photography, and database-backed upcoming events and available seat
-prices. The current schema does not store a separate artist, genre, or venue
-field, so the interface identifies missing event metadata instead of inventing
-it. Photo sources and credits are listed in [docs/image_credits.md](docs/image_credits.md).
+prices. The current schema does not store artist, genre, or venue fields, so
+the landing page omits those placeholders. Photo sources and credits are
+listed in [docs/image_credits.md](docs/image_credits.md).
+
+Staff sign-in remains backed by the existing bcrypt authentication and
+role-gated session. The current schema has only `ADMIN`, `FINANCE`, and
+`GATE_STAFF` user roles; it does not support customer accounts or customer
+registration. Customers can continue directly as guests; the application does
+not collect credentials it cannot store.
+
+Admins can upload a concert image from the Concerts tab. Images are validated,
+normalized to JPEG, and stored locally under `app/assets/uploads/`, which is
+excluded from Git. They are shown on the customer concert card and checkout
+summary; deployments must preserve this host directory to retain uploads. The
+database has no independent concert-price field: the public starting price is
+the lowest price among that concert's available seats, and individual available
+seat prices remain manageable in Seats & pricing.
+
+The Admin **Seats & pricing** tab uses the same zoomable arena map as customer
+seat selection. Admins can select multiple available seats and apply one shared
+price, add existing physical seats to the selected concert, or create seats at
+unconfigured positions. New positions become inventory only after the Admin
+saves them to MySQL; the complete batch is applied in one transaction.
 
 ### Development-only demo staff accounts
 
@@ -184,11 +205,16 @@ details. Failed payments do not issue tickets. Gate staff may validate the
 displayed QR with a camera capture or uploaded image; image decoding is local
 to the app, and the decoded token is passed to the existing MySQL-backed gate
 validator so valid and rejected attempts continue to be audited in `ScanLogs`.
-No payment processor, email, or SMS service is used.
+Tickets are displayed in the app; the application does not send email or SMS.
+The confirmation and each PDF page instruct guests to save a screenshot or PDF,
+warn that tickets which cannot be presented cannot be used for entry, and explain
+that Gate Staff can validate either the QR code or the printed ticket number.
 
-The arena layout never fabricates seat inventory. It renders configured
-MySQL blocks and seats in a single 500-position SVG map, and shows empty or
-unmapped visual positions as gray and inactive. Exact numeric block names map
+The arena layout never presents visual placeholders as customer inventory. It
+renders configured MySQL blocks and seats in a single 500-position SVG map,
+and shows empty or unmapped customer positions as gray and inactive. Admins may
+explicitly configure empty positions from the separate seat-management mode.
+Exact numeric block names map
 to the matching visual section; otherwise recognizable VIP, Orchestra,
 Tribune, and Balcony suffixes are used for an illustrative placement. Available
 seats can be selected directly; held, sold, and unconfigured seats are disabled.
@@ -204,10 +230,13 @@ demo concert's assignment count to 500 using proposed category prices. It has
 not been run and must not be executed without explicit approval; it does not
 replace the final team seed file.
 
-Training payment and refund identifiers are stored in MySQL to demonstrate the
-database lifecycle. They are **not real transactions**: no payment processor,
-email, or SMS provider is contacted. Delivery records stay `PENDING` and are not
-described as sent.
+Training payments are stored in MySQL to demonstrate the database lifecycle.
+They are **not real transactions**: no payment processor, email, or SMS provider
+is contacted. Concert tickets are non-refundable; the application does not
+create refunds, and existing financial/refund records remain untouched. The
+supplied refund tables/views are retained for schema compatibility and
+historical reporting. The existing delivery table remains part of the schema
+but the application no longer queues email/SMS delivery.
 
 ## Validation
 
@@ -231,10 +260,10 @@ suite:
 .venv/bin/python tests/mysql_acceptance.py
 ```
 
-It creates uniquely named temporary users, concerts, orders, tickets, refunds,
-and scan logs in `concerthub_test_squad18`. Financial and admission audit
-records are intentionally not deleted. This suite is not `02_data_seed.sql`
-and does not replace the Business Owner/seed handoff.
+It creates uniquely named temporary users, concerts, orders, tickets, and scan
+logs in `concerthub_test_squad18`; it does not create refund rows. Financial
+and admission audit records are intentionally not deleted. This suite is not
+`02_data_seed.sql` and does not replace the Business Owner/seed handoff.
 
 The suite expects the three demo concerts, including an available Balcony seat
 for the live dashboard refresh check. If they are absent, run

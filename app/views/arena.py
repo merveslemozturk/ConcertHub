@@ -190,6 +190,7 @@ def _seat_position(zone_info: dict[str, Any], row_index: int, column_index: int)
 
 def build_arena_seats(
     database_seats: list[dict[str, Any]],
+    admin_mode: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Create 500 SVG positions and place only real concert inventory in them."""
     zones = {zone: _zone_geometry(zone) for zone in ZONE_ORDER}
@@ -204,6 +205,7 @@ def build_arena_seats(
                 x, y = _seat_position(zone_info, row_index, column_index)
                 position = {
                     "seat_id": None,
+                    "physical_seat_id": None,
                     "zone": zone,
                     "block": zone,
                     "row_no": row_index + 1,
@@ -211,6 +213,8 @@ def build_arena_seats(
                     "category": zone_info["category"],
                     "price": None,
                     "status": "BLOCKED",
+                    "is_active": True,
+                    "admin_selectable": True,
                     "x": round(x, 2),
                     "y": round(y, 2),
                 }
@@ -219,11 +223,20 @@ def build_arena_seats(
         position_by_zone[zone] = zone_positions
 
     unplaced: list[dict[str, Any]] = []
-    for seat in database_seats:
+    ordered_seats = (
+        sorted(
+            database_seats,
+            key=lambda seat: seat.get("concert_seat_id") is None,
+        )
+        if admin_mode
+        else database_seats
+    )
+    for seat in ordered_seats:
         block = str(seat["block"])
         zone = _zone_for_block(block)
         if zone is None:
-            unplaced.append(seat)
+            if not admin_mode or seat.get("concert_seat_id") is not None:
+                unplaced.append(seat)
             continue
         row_index = int(seat["row_no"]) - 1
         column_index = int(seat["seat_no"]) - 1
@@ -234,35 +247,74 @@ def build_arena_seats(
             or column_index < 0
             or column_index >= zone_info["columns"]
         ):
-            unplaced.append(seat)
+            if not admin_mode or seat.get("concert_seat_id") is not None:
+                unplaced.append(seat)
             continue
 
         position = position_by_zone[zone][
             row_index * zone_info["columns"] + column_index
         ]
-        if position["seat_id"] is not None:
-            unplaced.append(seat)
+        if (
+            position["seat_id"] is not None
+            or position["physical_seat_id"] is not None
+        ):
+            if not admin_mode or seat.get("concert_seat_id") is not None:
+                unplaced.append(seat)
             continue
 
+        concert_seat_id = seat.get("concert_seat_id")
+        physical_seat_id = seat.get("seat_id")
+        seat_status = str(seat.get("seat_status", "BLOCKED"))
+        is_active = bool(seat.get("is_active", True))
         position.update(
-            seat_id=int(seat["concert_seat_id"]),
+            seat_id=int(concert_seat_id) if concert_seat_id is not None else None,
+            physical_seat_id=(
+                int(physical_seat_id) if physical_seat_id is not None else None
+            ),
             block=block,
             row_no=int(seat["row_no"]),
             seat_no=int(seat["seat_no"]),
-            price=Decimal(str(seat["price"])),
-            status=str(seat["seat_status"]),
+            price=(
+                Decimal(str(seat["price"]))
+                if seat.get("price") is not None
+                else None
+            ),
+            status=seat_status,
+            is_active=is_active,
+            admin_selectable=(
+                is_active
+                and (
+                    concert_seat_id is None
+                    or seat_status == "AVAILABLE"
+                )
+            ),
         )
 
     return positions, unplaced
 
 
-def _component_seats(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _admin_seat_token(seat: dict[str, Any]) -> str:
+    if seat["seat_id"] is not None:
+        return f"concert:{seat['seat_id']}"
+    if seat["physical_seat_id"] is not None:
+        return f"existing:{seat['physical_seat_id']}"
+    return f"new:{seat['zone']}:{seat['row_no']}:{seat['seat_no']}"
+
+
+def _component_seats(
+    positions: list[dict[str, Any]],
+    admin_mode: bool = False,
+) -> list[dict[str, Any]]:
     component_data = []
     for seat in positions:
         component_data.append(
             {
                 **seat,
                 "price": str(seat["price"]) if seat["price"] is not None else None,
+                "admin_token": (
+                    _admin_seat_token(seat) if admin_mode else None
+                ),
+                "row_label": seat_row_label(int(seat["row_no"])),
                 "seat_label": (
                     f"{seat_row_label(seat['row_no'])}{seat['seat_no']}"
                 ),
@@ -292,7 +344,10 @@ def _render_selection_summary(
     if len(set(prices)) > 1:
         price_summary = "Mixed"
 
-    st.markdown("#### Order summary")
+    st.markdown(
+        '<div class="arena-summary-heading">Order summary</div>',
+        unsafe_allow_html=True,
+    )
     st.caption(f"Maximum {max_tickets} tickets per order")
     summary_rows = (
         ("Selected Blocks", ", ".join(block_names) if block_names else "—"),
@@ -332,16 +387,22 @@ def _render_styles() -> None:
             display: flex;
             justify-content: space-between;
             gap: .6rem;
-            padding: .35rem 0;
-            border-bottom: 1px solid #d8d9e3;
-            font-size: .86rem;
+            padding: .3rem 0;
+            border-bottom: 1px solid #f0e2e9;
+            font-size: .8rem;
+        }
+        .arena-summary-heading {
+            margin: 0 0 .45rem;
+            color: #591d39;
+            font-size: 1.05rem;
+            font-weight: 750;
         }
         .arena-summary-row span, .arena-summary-total span {
-            color: #475569;
-            flex: 0 0 42%;
+            color: #715363;
+            flex: 0 0 40%;
         }
         .arena-summary-row strong {
-            color: #1e1b4b;
+            color: #352238;
             text-align: right;
             overflow-wrap: anywhere;
         }
@@ -357,8 +418,14 @@ def _render_styles() -> None:
         .arena-summary-total strong {
             display: block;
             margin-top: .2rem;
-            color: #6d28d9;
-            font-size: 1.55rem;
+            color: #591d39;
+            font-size: 1.3rem;
+        }
+        .arena-continue-hint {
+            margin: .55rem 0 .35rem;
+            color: #806879;
+            font-size: .78rem;
+            line-height: 1.45;
         }
         </style>
         """,
@@ -418,6 +485,7 @@ def render_arena_seat_picker(
             seats=_component_seats(positions),
             selected_ids=sorted(selected_ids),
             max_tickets=max_tickets,
+            view_key=f"concert-{concert_id}",
             default=sorted(selected_ids),
             key=f"arena-svg-{concert_id}",
         )
@@ -438,5 +506,88 @@ def render_arena_seat_picker(
     with summary_column:
         with st.container(border=True):
             _render_selection_summary(selected_seats, max_tickets)
+            st.markdown(
+                '<p class="arena-continue-hint">Continue to enter contact details.</p>',
+                unsafe_allow_html=True,
+            )
+            if st.button(
+                "Continue",
+                key=f"arena-continue-{concert_id}",
+                disabled=not selected_ids,
+                type="primary",
+            ):
+                st.session_state[f"reservation-form-open-{concert_id}"] = True
 
     return sorted(selected_ids)
+
+
+def render_admin_seat_map(
+    inventory: list[dict[str, Any]],
+    concert_id: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Render the admin map and return selected real or configurable positions."""
+    assigned = [
+        seat for seat in inventory
+        if seat.get("concert_seat_id") is not None
+    ]
+    if len(assigned) > MAX_VENUE_CAPACITY:
+        st.error(
+            f"This concert has {len(assigned)} configured seats, exceeding the "
+            f"{MAX_VENUE_CAPACITY}-seat venue limit. Seat editing is disabled."
+        )
+        return [], []
+
+    positions, unplaced = build_arena_seats(inventory, admin_mode=True)
+    if len(assigned) >= MAX_VENUE_CAPACITY:
+        for seat in positions:
+            if seat["seat_id"] is None:
+                seat["admin_selectable"] = False
+    if unplaced:
+        st.warning(
+            f"{len(unplaced)} configured seat(s) do not fit the interactive arena "
+            "and must be reviewed against the database block layout."
+        )
+
+    selection_key = f"admin-arena-selected-seat-{concert_id}"
+    for seat in positions:
+        seat["admin_token"] = _admin_seat_token(seat)
+    valid_tokens = {
+        seat["admin_token"]
+        for seat in positions
+        if seat["admin_selectable"]
+    }
+    stored_tokens = st.session_state.get(selection_key, [])
+    if isinstance(stored_tokens, str):
+        stored_tokens = [stored_tokens] if stored_tokens else []
+    selected_tokens = [
+        str(token) for token in stored_tokens
+        if str(token) in valid_tokens
+    ]
+
+    st.caption(
+        f"500-seat arena · {len(assigned)} seats configured for this concert · "
+        "Click a block label to select all configurable seats in that block, or click "
+        "individual chairs. Apply one price to the current selection."
+    )
+    component_result = _ARENA_COMPONENT(
+        seats=_component_seats(positions, admin_mode=True),
+        selected_ids=selected_tokens,
+        max_tickets=MAX_VENUE_CAPACITY,
+        mode="admin",
+        view_key=f"admin-concert-{concert_id}",
+        default=selected_tokens,
+        key=f"admin-arena-svg-{concert_id}",
+    )
+    if isinstance(component_result, list):
+        selected_tokens = [
+            str(token)
+            for token in component_result
+            if str(token) in valid_tokens
+        ]
+    st.session_state[selection_key] = selected_tokens
+
+    selected_positions = [
+        seat for seat in positions
+        if seat["admin_token"] in selected_tokens
+    ]
+    return selected_positions, positions

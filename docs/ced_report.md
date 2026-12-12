@@ -44,8 +44,8 @@ Implemented screens include guest concert discovery, visual seat status,
 guest order lookup and confirmation, an explicitly simulated payment flow,
 staff sign-in, and ADMIN, FINANCE and GATE_STAFF portals. The application does
 not collect card data, TCKN, or staff credentials in reports. No payment,
-email, or SMS provider is integrated; training interactions are labelled as
-simulations.
+email, or SMS provider is integrated; training payments are labelled as
+simulations, and tickets are displayed in the application rather than sent.
 
 The customer seat picker presents one arena overview with the stage, front
 sections, side stands, and a curved rear area. Clicking a mapped block opens
@@ -60,12 +60,12 @@ reservation form is submitted.
 The live acceptance run verified the Admin UI's concert CREATE, READ, UPDATE,
 and DELETE lifecycle against MySQL using an empty test-only concert.
 Service-level tests also verified seat-price updates and staff creation,
-deactivation, and inactive-login rejection. Reservation, payment, ticket,
-refund, delivery-queue, and scan workflows were exercised against MySQL as
-business operations. This is not evidence that every one of those workflows
-has a complete end-to-end UI CRUD form. Concert deletion is blocked when
-dependent records prevent it; financial records and scan history are not
-deleted.
+deactivation, and inactive-login rejection. Reservation, training-payment,
+ticket, delivery-queue, and scan workflows were exercised against MySQL.
+Concert ticket sales are non-refundable; the app does not create refunds.
+Existing financial rows and scan history are preserved. This is not evidence
+that every listed workflow has a complete end-to-end UI CRUD form. Concert
+deletion is blocked when dependent records prevent it.
 
 ## 5. Database Exception Handling
 
@@ -77,11 +77,12 @@ identifier. Live tests verified duplicate, FK, CHECK and trigger error paths.
 
 ## 6. Live Analytics Dashboard
 
-Dashboard data is queried on demand from `v_concert_sales_summary`; refund
-reports use `v_refund_eligibility`. The app displays revenue, net revenue,
-sold/available/held seats, occupancy, refunds, revenue-by-concert and
-seat-occupancy charts. Order summaries are restricted to ADMIN because the
-existing `v_order_summary` exposes raw customer name and email.
+Dashboard data is queried on demand from `v_concert_sales_summary`. The app
+displays revenue, net revenue, sold/available/held seats, occupancy, historical
+refund totals, revenue-by-concert and seat-occupancy charts. Refund totals are
+read-only; no refund processing or refund-report section is offered. Order
+summaries are restricted to ADMIN because the existing `v_order_summary`
+exposes raw customer name and email.
 
 ## 7. Business Rule Integration
 
@@ -90,8 +91,8 @@ reservations and rolls back the full group if any seat is unavailable. Live
 tests verified one-winner concurrent reservation, failed/expired seat release,
 ticket issue after a successful training payment, ticket serial validation,
 duplicate scans, and scan history. Role checks are enforced in service
-functions as well as in UI navigation. Training payment/delivery flows are
-clearly not real payment, email, or SMS transactions.
+functions as well as in UI navigation. No email or SMS delivery is offered by
+the application; existing delivery schema records are not changed.
 
 The arena view reads statuses and prices from the existing MySQL view. It uses
 the concert's configured per-order limit, and the 500-seat UI capacity check
@@ -129,14 +130,14 @@ results for every live acceptance case.
 | Instructor requirement | Evidence | Status |
 |---|---|---|
 | Interactive Working Application | Streamlit connected to isolated MySQL 8. Browser showed the single-arena layout with live blocks and inventory; ADMIN, FINANCE, and GATE_STAFF rendered against the test DB. Training payment and delivery are simulations only. | PASS for tested flows |
-| Complete CRUD Lifecycle | Admin UI CREATE/READ/UPDATE/DELETE of an empty concert verified in MySQL; seat price and staff active status changes verified through services. Other order/refund/ticket UI workflows are not claimed as a complete CRUD cycle. | PARTIAL — concert CRUD is verified; not all entity UI lifecycles are verified |
+| Complete CRUD Lifecycle | Admin UI CREATE/READ/UPDATE/DELETE of an empty concert verified in MySQL; seat price and staff active status changes verified through services. Order/ticket UI workflows are not claimed as a complete CRUD cycle; refunds are intentionally disabled. | PARTIAL — concert CRUD is verified; not all entity UI lifecycles are verified |
 | Database Exception Handling | Real 1062, 3819, 1644, 1217 and 1216 results were observed and rolled back. The app maps both 1217/1216 and 1451/1452. | PARTIAL — exact live 1451/1452 not observed |
 | Live Analytics Dashboard | Finance KPIs, sales chart, occupancy chart and reports use the supplied MySQL views. Refresh test confirmed a live available-seat KPI change, then restored the seat. | PASS |
 
 | Additional validation | Expected result | Actual result | Status |
 |---|---|---|---|
-| Local unit tests | Focused tests pass | 8 tests passed after the arena change | PASS |
-| Python compilation / dependencies | No syntax or dependency errors | `compileall` exited 0; `pip check` reported no broken requirements | PASS |
+| Local unit tests | Focused tests pass | `python -m unittest discover -s tests -p 'test_*.py'`: 18 tests passed | PASS |
+| Python compilation / dependencies | No syntax or dependency errors | Changed Python modules passed `py_compile`; Pylance reported no syntax errors | PASS |
 | Streamlit HTTP | App responds locally | HTTP 200 | PASS |
 | Customer acceptance filtering | Acceptance fixtures hidden, demo concerts shown | Confirmed by live query and browser page | PASS |
 | ADMIN / FINANCE / GATE_STAFF | Each portal renders; Diagnostics is ADMIN-only | All three AppTest renders passed; diagnostics visibility matched role | PASS |
@@ -153,11 +154,10 @@ images, are listed in [screenshot_checklist.md](./screenshot_checklist.md).
 
 ## Open schema coordination item
 
-`Refunds.active_payment_key` permits only one INITIATED/SUCCESS refund per
-payment. A successful partial refund changes an order to REFUNDED, so a later
-concert cancellation cannot refund the remaining balance under the current
-schema. The cancellation transaction detects this case and refuses to report
-success; the Database Designer must define the approved remainder-refund model.
+The supplied schema retains refund tables and views for historical financial
+records, but the application now enforces a non-refundable ticket policy and
+does not create new refund rows. Existing refund rows are preserved; cancellation
+does not alter paid orders or payments and expires only pending orders.
 
 The supplied DDL does not enforce the 500-seat venue cap; the application checks
 it when assigning seats, but direct SQL writes could exceed it. `ConcertSeats`

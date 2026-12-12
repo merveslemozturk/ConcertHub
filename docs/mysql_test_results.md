@@ -1,6 +1,6 @@
 # MySQL Test Results — Isolated MySQL 8 Acceptance Run
 
-**Recorded:** 2026-12-08  
+**Environment last checked:** 2026-12-08
 **Test server:** MySQL 8.0.46, `127.0.0.1:3307`, schema `concerthub_test_squad18`  
 **Scope:** MySQL installation, isolated schema DDL, and live acceptance tests.  
 **Safety:** Existing MySQL 9.7 on port 3306 and its data directory were left running and untouched.
@@ -30,11 +30,12 @@
 
 ## Live acceptance results
 
-The latest full acceptance run, completed after the arena redesign, executed
-all 13 methods in `tests/mysql_acceptance.py`; the suite reported **13 passed,
-0 failed, 0 skipped** on 2026-12-08 at 21:09 local time. A separate row records
-the exact MySQL FK errno pair this server did not emit. Overall suite success
-does not turn that unobserved exact-code requirement into a pass.
+The latest full acceptance run, completed on 2026-12-12 at 00:59 local time,
+executed all 16 tests in `tests/mysql_acceptance.py`; the suite reported
+**16 passed, 0 failed, 0 skipped**. The expired-payment case uses an order
+inserted with an old creation timestamp because the supplied trigger correctly
+rejects later edits to `Orders.created_at`. The exact MySQL FK errno variance
+remains unobserved as a pass: this server emitted 1217/1216, not 1451/1452.
 
 | Test | Expected result | Actual result on MySQL 8.0.46 | Status |
 |---|---|---|---|
@@ -43,42 +44,50 @@ does not turn that unobserved exact-code requirement into a pass.
 | 03 — Duplicate, FK, CHECK and trigger errors | Receive 1062, 1451/1452, 3819 and 1644 from actual invalid operations | Server emitted 1062, 1217 (FK delete restriction), 1216 (FK reference), 3819 and 1644; each operation rolled back | PASS for tested operation/error-family paths |
 | 03a — Exact FK errno requirement | Observe exact MySQL errors 1451 and 1452 | This MySQL/InnoDB instance emitted 1217 and 1216 instead. Application message mapping includes both errno variants, but 1451/1452 were not observed live | FAIL — exact codes not verified |
 | 04 — Atomic and concurrent reservation | Reject an unavailable seat without holding any other group seat; only one concurrent same-seat reservation wins | Conflicting group left the remaining seat available; concurrent requests produced one reservation and one rejection | PASS |
-| 05 — Failed payment and timeout | Failed/expired orders release their held seats | Training payment failure released the seat; `sp_expire_stale_orders()` expired the stale order and released its seat | PASS |
-| 06 — Ticket, gate, refund, delivery and analytics | Issue only after successful payment; record gate attempts; reject repeat use; apply refund; query live views; keep delivery pending | Paid order created a ticket; early/wrong-concert/valid/duplicate scans were classified and logged; refund and view totals matched; delivery stayed pending | PASS |
-| 07 — Refund tiers | Apply the configured 50% and 0% eligibility thresholds and reject an ineligible refund | Live eligibility view returned 50% and 0%; the eligible refund amount was recorded and the ineligible request rejected. The 100% case was also checked in test 06 | PASS |
+| 05 — Failed payment and timeout | Failed/expired orders release seats; a late simulated success is not captured or ticketed | Failure and expiry released seats; late success became MySQL `Payments.status=FAILURE` with `TRAINING_PAYMENT_AFTER_EXPIRY`; no ticket was issued | PASS |
+| 06 — Ticket, gate and analytics | Issue only after successful payment; record scans; reject repeat use; do not create refunds | Paid order created a ticket; early/wrong-concert/valid/duplicate scans were classified and logged; the test order had zero Refunds rows and live revenue totals matched | PASS |
+| 07 — Non-refundable policy and cancellation | Persist the non-refundable policy; cancellation must not refund or alter paid orders/payments | Concert row stored the fixed non-refundable policy; cancel action marked the concert CANCELLED, preserved PAID/SUCCESS history, and created zero refund rows | PASS |
 | 08 — Service authorization | Reject an unauthorized role and authenticate an active staff account | FINANCE-only analytics and ADMIN-only operation checks rejected the GATE_STAFF actor; bcrypt-backed test login succeeded | PASS |
-| 09 — Customer discovery filter | Exclude `Acceptance ` fixtures while showing explicitly labelled demo concerts | Public discovery query excluded acceptance fixtures and included `[DEMO]` concerts | PASS |
-| 10 — Role portal rendering | Render ADMIN, FINANCE and GATE_STAFF portals; show Database Diagnostics only to ADMIN | All three AppTest portal renders completed without exceptions; diagnostics appeared only for ADMIN | PASS |
-| 11 — Admin UI CRUD | Admin forms must write/read/update/delete a test-only empty concert in MySQL | UI-created concert was read from MySQL, updated through the form, then deleted; final row was absent | PASS |
+| 09 — Customer and management filtering | Show the four requested public concerts; hide acceptance fixtures from Admin concert/seat management while retaining their history | MySQL public query returned IDs 147, 26, 27 and 28 only; management query excluded Acceptance fixtures; Gate Staff query still includes historical records | PASS |
+| 10 — Role portal rendering | Render ADMIN, FINANCE and GATE_STAFF; Diagnostics only to ADMIN; no refund processing tab | All three AppTest portal renders completed without exceptions; diagnostics appeared only for ADMIN; the Admin Refunds tab is absent | PASS |
+| 11 — Admin UI CRUD | Admin forms must write/read/update/delete a test-only empty concert in MySQL | UI-created DRAFT concert was read and updated in MySQL, stayed out of customer discovery, then was deleted | PASS |
 | 12 — Finance refresh | Dashboard refresh must reflect a changed live view value | Deactivating one available demo seat changed the Available Seats KPI by exactly one on refresh; the seat was reactivated in `finally` | PASS |
 | 13 — Arena UI selection | Render configured MySQL blocks/seats; preserve cross-block selection; toggle seats; enforce the six-ticket limit without creating an order | AppTest selected six real seats across VIP and Orchestra, rejected the seventh, toggled one selection off, confirmed summary fields, verified seats remained AVAILABLE, and confirmed Orders count did not change | PASS |
+| 14 — Customer home | Render current on-sale events and their live inventory | AppTest rendered the premium home from MySQL; discovery query returned the four requested concerts | PASS |
+| 15 — Staff login and guest checkout | Verify bcrypt login and allow checkout without account registration | Valid/invalid staff login paths and guest checkout route passed; no registration flow was required | PASS |
+| 16 — Admin batch seat pricing | Apply one shared price to several seats created from the interactive arena map | AppTest selected two unconfigured seats, created both in MySQL at TRY 250, then repriced both to TRY 275; test concert and seats were cleaned up | PASS |
 
 ### Supporting checks and current dashboard observation
 
 | Check | Expected result | Actual result | Status |
 |---|---|---|---|
-| Local unit tests | All focused unit tests pass | `Ran 8 tests ... OK` after the arena change | PASS |
-| Python compilation | App and test modules compile | `.venv/bin/python -m compileall -q app tests` exited 0 | PASS |
+| Local unit tests | All focused unit tests pass | `.venv/bin/python -m unittest discover -s tests -p 'test_*.py'`: `Ran 18 tests ... OK` | PASS |
+| Python compilation and Pylance syntax | Changed Python modules have no syntax errors | `py_compile` succeeded; Pylance reported no syntax errors in app, services, or MySQL acceptance tests | PASS |
+| SVG block-selection logic | Block labels select a whole section; individual seats can be toggled; keep the 500-seat limit | Node executed the actual SVG selection functions: selected all 24 seats in 001, added 002, toggled one seat, deselected/reselected a block, then selected exactly 500 across the arena | PASS for component logic; browser click-to-MySQL flow not directly exercised |
 | Dependency consistency | No broken requirements | `.venv/bin/python -m pip check`: `No broken requirements found.` | PASS |
 | Local HTTP startup | Streamlit responds | `curl -I http://127.0.0.1:8501/`: `HTTP/1.1 200 OK` | PASS |
-| Browser customer page | Read live concert inventory and seat status; no technical diagnostic panel | Browser showed the three `[DEMO]` concerts, one arena with STAGE, numbered front/middle positions, side/rear stands, gray inactive unmapped positions, and the compact selection summary; no DB diagnostics were shown | PASS; image not saved |
-| Browser Finance page | Show current database-view KPI values and both readable charts | Finance refresh test passed; the current live test-view aggregate is gross TRY 1,900.00, refunds TRY 975.00, net TRY 925.00, 170 seats, 12 sold, 158 available and 0 held | PASS; isolated test-data snapshot |
+| Browser customer page | Read live concert inventory and seat status; no technical diagnostic panel | Earlier browser inspection showed the customer arena and no diagnostics; the current four-concert result was rechecked with live MySQL/AppTest | PASS; no new screenshot saved |
+| Finance live MySQL snapshot | Show current view-derived revenue and seat totals | Gross TRY 11,800.00; historical refunds TRY 2,000.00; net TRY 9,800.00; 332 assigned seats, 33 sold, 298 available and 1 held | PASS; isolated acceptance-test data, not actual sales |
 
 These Finance values are a point-in-time snapshot of the isolated test
-database, not actual sales. Acceptance fixtures remain visible in finance
-reporting by design, while customer discovery excludes them.
+database, not actual sales. The historical refund total comes from pre-existing
+test records; the latest no-refund acceptance cases created no Refunds rows.
+Acceptance fixtures remain in historical/financial queries, while customer
+discovery and concert/seat management hide them.
 
-### Arena UI live MySQL validation — 2026-12-08 21:09
+### Arena UI live MySQL validation — 2026-12-12
 
-The arena checks ran against the same isolated MySQL 8.0.46 database. The
-latest acceptance test exercised Streamlit session state only; it did not
-create an order or alter seat inventory.
+The arena checks ran against the same isolated MySQL 8.0.46 database. Bulk
+pricing was persisted using two temporary seats and verified at two prices;
+the temporary concert and seat assignments were removed. The JavaScript test
+exercised block selection in isolation; a real browser click through to the
+MySQL write was not directly exercised.
 
 | Test | Expected result | Actual result | Status |
 |---|---|---|---|
-| Live inventory and block summary | Show only configured MySQL blocks/seats, with current status and price | The demo concert returned 18 seats: 6 each in `DEMO-A-VIP` (TRY 2,400), `DEMO-A-ORCH` (TRY 1,450), and `DEMO-A-BALC` (TRY 850). They map illustratively to `001`, `004`, and `B1`; the other arena positions have no configured block and remain disabled | PASS |
-| Block and seat interaction | Open a block and allow direct seat selection | AppTest opened the real VIP and Orchestra blocks and selected database seat IDs; the browser showed clickable seat buttons and status legend | PASS |
-| Cross-block selection | Keep prior choices while opening another block and allow a selected seat to be toggled off | The acceptance UI test selected across VIP and Orchestra, retained all six choices, then deselected one by clicking it again | PASS |
+| Live inventory and full arena | Render the arena layout without inventing purchasable inventory | SVG contains 500 positions; customer-side availability, price, block and status come from live MySQL, while unconfigured positions remain unavailable | PASS |
+| Admin block and seat choices | Click a block label to select its configurable seats, or click individual chairs | Actual component logic selected all 24 positions in 001, retained choices in 002, and allowed individual deselection | PASS for component logic |
+| Shared price persistence | Apply one price to more than one selected seat | Live Admin AppTest created two MySQL assignments at TRY 250 and updated both to TRY 275 | PASS |
 | Non-available seat gating | Held, sold, and unavailable seats cannot be selected | Unit tests confirm HELD/BLOCKED/unknown statuses are non-selectable; earlier live inspection rendered an actual SOLD seat disabled. No HELD seat was present in the current demo inventory | PASS for guards and SOLD; HELD not observed live |
 | Per-order selection limit | Do not permit more than the concert's configured maximum | The sixth seat remained selected; the seventh attempt showed the user-facing limit warning and was not added | PASS |
 | No premature persistence | Selecting seats alone must not create an order or change seat inventory | Orders count was unchanged and all selected seats remained AVAILABLE after the UI test; reservation checkout was not submitted | PASS |
@@ -101,7 +110,7 @@ create an order or alter seat inventory.
    `sql/demo_data.sql` is a separate, temporary DML-only demo fixture, not the
    final team seed. The live acceptance suite creates uniquely named temporary
    fixtures and is not a replacement for either handoff.
-5. Running the live suite repeatedly intentionally leaves the temporary
-   acceptance records, including protected refunds/tickets/scan history, in
-   the isolated test database. The dashboard numbers above are test data, not
-   reported concert revenue.
+5. Running the live suite repeatedly intentionally leaves temporary acceptance
+   records, including protected tickets and scan history, in the isolated test
+   database. The dashboard numbers above are test data, not reported concert
+   revenue; existing refund history is retained read-only.

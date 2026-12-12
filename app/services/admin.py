@@ -1,4 +1,4 @@
-"""Administrative concert, inventory, order, refund, and delivery operations."""
+"""Administrative concert, inventory, order, and delivery operations."""
 
 from typing import Any
 
@@ -6,10 +6,33 @@ from app.database import connection_scope, fetch_all, transaction
 from app.services.auth import Actor, require_role
 
 
+MAX_VENUE_CAPACITY = 500
+NON_REFUNDABLE_POLICY = "Concert tickets are non-refundable. All sales are final."
+
+
+def _lock_concert_and_get_seat_count(cursor: Any, concert_id: int) -> int:
+    cursor.execute(
+        "SELECT concert_id FROM Concerts WHERE concert_id=%s FOR UPDATE",
+        (concert_id,),
+    )
+    if cursor.fetchone() is None:
+        raise ValueError("Concert not found.")
+    cursor.execute(
+        "SELECT COUNT(*) FROM ConcertSeats WHERE concert_id=%s",
+        (concert_id,),
+    )
+    return int(cursor.fetchone()[0])
+
+
+def _lock_concert_and_check_capacity(cursor: Any, concert_id: int) -> None:
+    if _lock_concert_and_get_seat_count(cursor, concert_id) >= MAX_VENUE_CAPACITY:
+        raise ValueError("A concert venue cannot have more than 500 seats.")
+
+
 def create_concert(actor: Actor, values: dict[str, Any]) -> int:
     require_role(actor, "ADMIN")
     if values["status"] not in ("DRAFT", "ON_SALE", "CLOSED"):
-        raise ValueError("Create concerts as DRAFT, ON_SALE, or CLOSED; use the cancellation workflow later.")
+        raise ValueError("Create concerts as DRAFT, ON_SALE, or CLOSED; use the cancellation action later.")
     with connection_scope() as connection:
         with transaction(connection):
             cursor = connection.cursor()
@@ -24,14 +47,12 @@ def create_concert(actor: Actor, values: dict[str, Any]) -> int:
                         values["title"], values["description"], values["event_datetime"],
                         values["doors_open_time"], values["sales_start"], values["sales_end"],
                         values["max_seats_per_order"], values["hold_duration_minutes"],
-                        values["refund_policy_text"], values["status"], actor.user_id,
+                        NON_REFUNDABLE_POLICY, values["status"], actor.user_id,
                     ),
                 )
                 return int(cursor.lastrowid)
             finally:
                 cursor.close()
-
-
 def update_concert(actor: Actor, concert_id: int, values: dict[str, Any]) -> None:
     require_role(actor, "ADMIN")
     with connection_scope() as connection:
@@ -47,7 +68,7 @@ def update_concert(actor: Actor, concert_id: int, values: dict[str, Any]) -> Non
                     raise ValueError("Concert not found.")
                 if values["status"] == "CANCELLED" and current[0] != "CANCELLED":
                     raise ValueError(
-                        "Use the cancellation workflow so pending orders and refunds are handled."
+                        "Use the cancellation action to expire pending orders."
                     )
                 cursor.execute(
                     "UPDATE Concerts SET title=%s, description=%s, event_datetime=%s, "
@@ -58,7 +79,7 @@ def update_concert(actor: Actor, concert_id: int, values: dict[str, Any]) -> Non
                         values["title"], values["description"], values["event_datetime"],
                         values["doors_open_time"], values["sales_start"], values["sales_end"],
                         values["max_seats_per_order"], values["hold_duration_minutes"],
-                        values["refund_policy_text"], values["status"], concert_id,
+                        NON_REFUNDABLE_POLICY, values["status"], concert_id,
                     ),
                 )
             finally:
@@ -88,24 +109,196 @@ def add_seat_to_concert(actor: Actor, concert_id: int, seat_id: int, price: floa
         with transaction(connection):
             cursor = connection.cursor()
             try:
-                cursor.execute(
-                    "SELECT concert_id FROM Concerts WHERE concert_id=%s FOR UPDATE",
-                    (concert_id,),
-                )
-                if cursor.fetchone() is None:
-                    raise ValueError("Concert not found.")
-                cursor.execute(
-                    "SELECT COUNT(*) FROM ConcertSeats WHERE concert_id=%s",
-                    (concert_id,),
-                )
-                count = cursor.fetchone()[0]
-                if count >= 500:
-                    raise ValueError("A concert venue cannot have more than 500 seats.")
+                _lock_concert_and_check_capacity(cursor, concert_id)
                 cursor.execute(
                     "INSERT INTO ConcertSeats (concert_id, seat_id, price) "
                     "VALUES (%s, %s, %s)",
                     (concert_id, seat_id, price),
                 )
+            finally:
+                cursor.close()
+
+
+def assign_existing_seat_to_concert(
+    actor: Actor,
+    concert_id: int,
+    seat_id: int,
+    price: float,
+) -> int:
+    """Assign an existing active physical seat and price in one transaction."""
+    require_role(actor, "ADMIN")
+    with connection_scope() as connection:
+        with transaction(connection):
+            cursor = connection.cursor()
+            try:
+                _lock_concert_and_check_capacity(cursor, concert_id)
+                cursor.execute(
+                    "SELECT is_active FROM Seats WHERE seat_id=%s FOR UPDATE",
+                    (seat_id,),
+                )
+                seat = cursor.fetchone()
+                if seat is None:
+                    raise ValueError("Seat not found.")
+                if not seat[0]:
+                    raise ValueError("An inactive seat cannot be assigned to a concert.")
+                cursor.execute(
+                    "INSERT INTO ConcertSeats (concert_id, seat_id, price) "
+                    "VALUES (%s, %s, %s)",
+                    (concert_id, seat_id, price),
+                )
+                return int(cursor.lastrowid)
+            finally:
+                cursor.close()
+
+
+def create_and_assign_seat(
+    actor: Actor,
+    concert_id: int,
+    block: str,
+    row_no: int,
+    seat_no: int,
+    pos_x: int,
+    pos_y: int,
+    price: float,
+) -> int:
+    """Create a physical seat and assign its concert price atomically."""
+    require_role(actor, "ADMIN")
+    with connection_scope() as connection:
+        with transaction(connection):
+            cursor = connection.cursor()
+            try:
+                _lock_concert_and_check_capacity(cursor, concert_id)
+                cursor.execute(
+                    "INSERT INTO Seats (block, row_no, seat_no, pos_x, pos_y) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (block.strip(), row_no, seat_no, pos_x, pos_y),
+                )
+                seat_id = cursor.lastrowid
+                cursor.execute(
+                    "INSERT INTO ConcertSeats (concert_id, seat_id, price) "
+                    "VALUES (%s, %s, %s)",
+                    (concert_id, seat_id, price),
+                )
+                return int(cursor.lastrowid)
+            finally:
+                cursor.close()
+
+
+def apply_arena_seat_price(
+    actor: Actor,
+    concert_id: int,
+    operations: list[dict[str, Any]],
+    price: float,
+) -> None:
+    """Apply one price to selected seats and add new positions atomically."""
+    require_role(actor, "ADMIN")
+    if not operations:
+        raise ValueError("Select at least one seat in the arena.")
+    if len(operations) > MAX_VENUE_CAPACITY:
+        raise ValueError("A concert venue cannot have more than 500 seats.")
+
+    allowed_kinds = {"REPRICE", "ASSIGN", "CREATE"}
+    operation_keys = []
+    for operation in operations:
+        kind = operation.get("kind")
+        if kind not in allowed_kinds:
+            raise ValueError("The selected arena action is invalid.")
+        if kind == "REPRICE":
+            operation_keys.append((kind, operation.get("concert_seat_id")))
+        elif kind == "ASSIGN":
+            operation_keys.append((kind, operation.get("seat_id")))
+        else:
+            operation_keys.append(
+                (
+                    kind,
+                    operation.get("block"),
+                    operation.get("row_no"),
+                    operation.get("seat_no"),
+                )
+            )
+    if len(operation_keys) != len(set(operation_keys)):
+        raise ValueError("A seat was included more than once.")
+
+    seats_to_add = sum(
+        operation["kind"] in {"ASSIGN", "CREATE"}
+        for operation in operations
+    )
+    with connection_scope() as connection:
+        with transaction(connection):
+            cursor = connection.cursor()
+            try:
+                configured_seats = _lock_concert_and_get_seat_count(
+                    cursor, concert_id
+                )
+                if configured_seats + seats_to_add > MAX_VENUE_CAPACITY:
+                    raise ValueError(
+                        "A concert venue cannot have more than 500 seats."
+                    )
+
+                for operation in operations:
+                    kind = operation["kind"]
+                    if kind == "REPRICE":
+                        concert_seat_id = int(operation["concert_seat_id"])
+                        cursor.execute(
+                            "SELECT concert_seat_id FROM ConcertSeats "
+                            "WHERE concert_seat_id=%s AND concert_id=%s FOR UPDATE",
+                            (concert_seat_id, concert_id),
+                        )
+                        if cursor.fetchone() is None:
+                            raise ValueError(
+                                "A selected seat does not belong to this concert."
+                            )
+                        cursor.execute(
+                            "SELECT seat_status FROM v_concert_seat_status "
+                            "WHERE concert_seat_id=%s",
+                            (concert_seat_id,),
+                        )
+                        status = cursor.fetchone()
+                        if status is None or status[0] != "AVAILABLE":
+                            raise ValueError(
+                                "Only available seats can be repriced."
+                            )
+                        cursor.execute(
+                            "UPDATE ConcertSeats SET price=%s "
+                            "WHERE concert_seat_id=%s",
+                            (price, concert_seat_id),
+                        )
+                    elif kind == "ASSIGN":
+                        seat_id = int(operation["seat_id"])
+                        cursor.execute(
+                            "SELECT is_active FROM Seats WHERE seat_id=%s FOR UPDATE",
+                            (seat_id,),
+                        )
+                        seat = cursor.fetchone()
+                        if seat is None:
+                            raise ValueError("A selected physical seat was not found.")
+                        if not seat[0]:
+                            raise ValueError(
+                                "An inactive seat cannot be assigned to a concert."
+                            )
+                        cursor.execute(
+                            "INSERT INTO ConcertSeats (concert_id, seat_id, price) "
+                            "VALUES (%s, %s, %s)",
+                            (concert_id, seat_id, price),
+                        )
+                    else:
+                        cursor.execute(
+                            "INSERT INTO Seats "
+                            "(block, row_no, seat_no, pos_x, pos_y) "
+                            "VALUES (%s, %s, %s, %s, %s)",
+                            (
+                                str(operation["block"]).strip(),
+                                int(operation["row_no"]),
+                                int(operation["seat_no"]),
+                                int(operation["pos_x"]),
+                                int(operation["pos_y"]),
+                            ),
+                        )
+                        cursor.execute(
+                            "INSERT INTO ConcertSeats (concert_id, seat_id, price) "
+                            "VALUES (%s, %s, %s)",
+                            (concert_id, cursor.lastrowid, price),
+                        )
             finally:
                 cursor.close()
 
@@ -191,34 +384,18 @@ def delete_concert(actor: Actor, concert_id: int) -> None:
                 cursor.close()
 
 
-def cancel_concert_and_refund(actor: Actor, concert_id: int) -> None:
+def cancel_concert(actor: Actor, concert_id: int) -> None:
     require_role(actor, "ADMIN")
     with connection_scope() as connection:
         with transaction(connection):
-            cursor = connection.cursor(dictionary=True)
+            cursor = connection.cursor()
             try:
                 cursor.execute(
-                    "SELECT status FROM Concerts WHERE concert_id=%s FOR UPDATE",
+                    "SELECT concert_id FROM Concerts WHERE concert_id=%s FOR UPDATE",
                     (concert_id,),
                 )
                 if cursor.fetchone() is None:
                     raise ValueError("Concert not found.")
-                cursor.execute(
-                    "SELECT COUNT(*) FROM Orders o "
-                    "JOIN Payments p ON p.order_id=o.order_id AND p.status='SUCCESS' "
-                    "LEFT JOIN (SELECT payment_id, SUM(amount) AS refunded_total "
-                    "FROM Refunds WHERE status='SUCCESS' GROUP BY payment_id) r "
-                    "ON r.payment_id=p.payment_id "
-                    "WHERE o.concert_id=%s AND o.status='REFUNDED' "
-                    "AND COALESCE(r.refunded_total, 0) < p.amount",
-                    (concert_id,),
-                )
-                if cursor.fetchone()[0]:
-                    raise ValueError(
-                        "A paid order has a prior partial refund. The current schema "
-                        "allows only one successful refund per payment; coordinate a "
-                        "remainder-refund design with the Database Designer before cancellation."
-                    )
                 cursor.execute(
                     "UPDATE Concerts SET status='CANCELLED' WHERE concert_id=%s",
                     (concert_id,),
@@ -227,44 +404,6 @@ def cancel_concert_and_refund(actor: Actor, concert_id: int) -> None:
                     "UPDATE Orders SET status='EXPIRED' "
                     "WHERE concert_id=%s AND status='PENDING'",
                     (concert_id,),
-                )
-                cursor.execute(
-                    "SELECT o.order_id, p.payment_id, p.amount "
-                    "FROM Orders o JOIN Payments p ON p.order_id=o.order_id "
-                    "WHERE o.concert_id=%s AND o.status='PAID' AND p.status='SUCCESS' "
-                    "FOR UPDATE",
-                    (concert_id,),
-                )
-                paid_orders = cursor.fetchall()
-                for row in paid_orders:
-                    cursor.execute(
-                        "INSERT INTO Refunds "
-                        "(payment_id, amount, reason, processed_by) "
-                        "VALUES (%s, %s, 'CONCERT_CANCELLED', %s)",
-                        (row["payment_id"], row["amount"], actor.user_id),
-                    )
-                    refund_id = cursor.lastrowid
-                    cursor.execute(
-                        "UPDATE Refunds SET status='SUCCESS', "
-                        "external_refund_id=%s, completed_at=NOW() WHERE refund_id=%s",
-                        (f"TRAINING-REFUND-{refund_id}", refund_id),
-                    )
-            finally:
-                cursor.close()
-
-
-def create_training_delivery(actor: Actor, order_id: str, channel: str,
-                             destination: str) -> None:
-    require_role(actor, "ADMIN")
-    with connection_scope() as connection:
-        with transaction(connection):
-            cursor = connection.cursor()
-            try:
-                cursor.execute(
-                    "INSERT INTO TicketDeliveries "
-                    "(order_id, channel, destination, status, triggered_by) "
-                    "VALUES (%s, %s, %s, 'PENDING', %s)",
-                    (order_id, channel, destination.strip(), actor.user_id),
                 )
             finally:
                 cursor.close()
@@ -280,75 +419,28 @@ def list_concert_seats(actor: Actor, concert_id: int) -> list[dict[str, Any]]:
     )
 
 
+def list_arena_inventory(actor: Actor, concert_id: int) -> list[dict[str, Any]]:
+    """Return physical seats and their assignment/status for one concert."""
+    require_role(actor, "ADMIN")
+    return fetch_all(
+        "SELECT s.seat_id, cs.concert_seat_id, s.block, s.row_no, s.seat_no, "
+        "s.pos_x, s.pos_y, cs.price, s.is_active, "
+        "COALESCE(v.seat_status, IF(s.is_active, 'UNASSIGNED', 'BLOCKED')) "
+        "AS seat_status, v.hold_expires_at "
+        "FROM Seats s "
+        "LEFT JOIN ConcertSeats cs "
+        "ON cs.seat_id=s.seat_id AND cs.concert_id=%s "
+        "LEFT JOIN v_concert_seat_status v "
+        "ON v.concert_seat_id=cs.concert_seat_id "
+        "ORDER BY s.block, s.row_no, s.seat_no",
+        (concert_id,),
+    )
+
+
 def list_orders(actor: Actor) -> list[dict[str, Any]]:
     require_role(actor, "ADMIN")
     return fetch_all(
         "SELECT order_id, concert_id, concert_title, customer_name, customer_email, "
         "order_status, created_at, seat_count, order_total, payment_status, refunded_total "
         "FROM v_order_summary ORDER BY created_at DESC"
-    )
-
-
-def create_refund(actor: Actor, order_id: str, reason: str) -> None:
-    require_role(actor, "ADMIN")
-    with connection_scope() as connection:
-        with transaction(connection):
-            cursor = connection.cursor(dictionary=True)
-            try:
-                cursor.execute(
-                    "SELECT o.order_id, o.status, o.concert_id, p.payment_id, p.amount, "
-                    "c.status AS concert_status, c.event_datetime "
-                    "FROM Orders o JOIN Payments p ON p.order_id=o.order_id "
-                    "JOIN Concerts c ON c.concert_id=o.concert_id "
-                    "WHERE o.order_id=%s AND p.status='SUCCESS' FOR UPDATE",
-                    (order_id,),
-                )
-                row = cursor.fetchone()
-                if not row:
-                    raise ValueError("A successful payment for this order was not found.")
-                if reason == "CONCERT_CANCELLED":
-                    if row["concert_status"] != "CANCELLED":
-                        raise ValueError("Cancel the concert before processing its cancellation refund.")
-                    amount = row["amount"]
-                elif reason == "LATE_PAYMENT":
-                    if row["status"] not in ("EXPIRED", "FAILED"):
-                        raise ValueError(
-                            "A late-payment refund requires an EXPIRED or FAILED order."
-                        )
-                    amount = row["amount"]
-                elif reason == "CUSTOMER_REQUEST":
-                    if row["status"] != "PAID":
-                        raise ValueError("Only PAID orders can receive a customer-request refund.")
-                    cursor.execute(
-                        "SELECT eligible_amount FROM v_refund_eligibility "
-                        "WHERE order_id=%s",
-                        (order_id,),
-                    )
-                    eligibility = cursor.fetchone()
-                    amount = eligibility["eligible_amount"] if eligibility else 0
-                    if amount <= 0:
-                        raise ValueError("This order is not currently eligible for a refund.")
-                else:
-                    raise ValueError("Choose a supported refund reason.")
-                cursor.execute(
-                    "INSERT INTO Refunds (payment_id, amount, reason, processed_by) "
-                    "VALUES (%s, %s, %s, %s)",
-                    (row["payment_id"], amount, reason, actor.user_id),
-                )
-                refund_id = cursor.lastrowid
-                cursor.execute(
-                    "UPDATE Refunds SET status='SUCCESS', "
-                    "external_refund_id=%s, completed_at=NOW() WHERE refund_id=%s",
-                    (f"TRAINING-REFUND-{refund_id}", refund_id),
-                )
-            finally:
-                cursor.close()
-
-
-def list_deliveries(actor: Actor) -> list[dict[str, Any]]:
-    require_role(actor, "ADMIN")
-    return fetch_all(
-        "SELECT delivery_id, order_id, channel, destination, status, "
-        "error_message, created_at, sent_at FROM TicketDeliveries "
-        "ORDER BY created_at DESC"
     )

@@ -4,5 +4,6 @@ __pycache__/
 *.py[cod]
 .DS_Store
 .streamlit/secrets.toml
+app/assets/uploads/
 
 .vscode/

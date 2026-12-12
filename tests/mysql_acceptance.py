@@ -171,6 +171,39 @@ class LiveMySQLAcceptance(unittest.TestCase):
             [row["concert_id"] for row in booking.list_concerts()],
         )
 
+        assigned_id = admin.create_and_assign_seat(
+            self.admin,
+            self.concert_id,
+            f"MAP-{self.run_id}",
+            1,
+            1,
+            410,
+            210,
+            75.00,
+        )
+        assigned = fetch_one(
+            "SELECT seat.seat_id, concert_seat.price "
+            "FROM ConcertSeats concert_seat "
+            "JOIN Seats seat ON seat.seat_id=concert_seat.seat_id "
+            "WHERE concert_seat.concert_seat_id=%s",
+            (assigned_id,),
+        )
+        self.assertEqual(float(assigned["price"]), 75.00)
+        reused_id = admin.assign_existing_seat_to_concert(
+            self.admin, self.other_concert_id, assigned["seat_id"], 90.00
+        )
+        self.assertEqual(
+            fetch_one(
+                "SELECT price FROM ConcertSeats WHERE concert_seat_id=%s",
+                (reused_id,),
+            )["price"],
+            90.00,
+        )
+        arena_inventory = admin.list_arena_inventory(self.admin, self.concert_id)
+        self.assertTrue(
+            any(row["concert_seat_id"] == assigned_id for row in arena_inventory)
+        )
+
         before = fetch_one(
             "SELECT price FROM ConcertSeats WHERE concert_seat_id=%s",
             (self.seat_ids[5],),
@@ -193,7 +226,10 @@ class LiveMySQLAcceptance(unittest.TestCase):
         self.assertIsNone(
             authenticate(new_email, "TrainingOnly-Strong-Password-2026")
         )
-        print("PASS: concert/seat/staff CREATE, READ, UPDATE, DELETE/archive lifecycle")
+        print(
+            "PASS: concert/seat/staff CRUD, atomic map seat assignment, "
+            "existing-seat reuse, and role lifecycle"
+        )
 
     def test_03_real_mysql_error_codes(self):
         def duplicate_seat(cursor):
@@ -362,9 +398,53 @@ class LiveMySQLAcceptance(unittest.TestCase):
         )
         self.assertEqual(order["status"], "EXPIRED")
         self.assertEqual(seat["seat_status"], "AVAILABLE")
+
+        late_order = str(uuid.uuid4())
+        with connection_scope() as connection:
+            with transaction(connection):
+                cursor = connection.cursor()
+                try:
+                    cursor.execute(
+                        "INSERT INTO Orders "
+                        "(order_id, concert_id, customer_name, customer_email, "
+                        "customer_phone, status, created_at) "
+                        "VALUES (%s, %s, %s, %s, %s, 'PENDING', "
+                        "NOW() - INTERVAL 12 MINUTE)",
+                        (
+                            late_order, self.concert_id, "Late Payment",
+                            f"late-{self.run_id}@example.test", "+905551234507",
+                        ),
+                    )
+                    cursor.execute(
+                        "UPDATE ConcertSeats SET hold_order_id=%s "
+                        "WHERE concert_seat_id=%s",
+                        (late_order, self.seat_ids[5]),
+                    )
+                    cursor.execute(
+                        "INSERT INTO Payments "
+                        "(order_id, conversation_id, amount, currency) "
+                        "SELECT %s, %s, price, 'TRY' FROM ConcertSeats "
+                        "WHERE concert_seat_id=%s",
+                        (late_order, str(uuid.uuid4()), self.seat_ids[5]),
+                    )
+                finally:
+                    cursor.close()
+        self.assertEqual(booking.process_training_payment(late_order, "SUCCESS"), "EXPIRED")
+        late_payment = fetch_one(
+            "SELECT status, error_code FROM Payments WHERE order_id=%s",
+            (late_order,),
+        )
+        self.assertEqual(late_payment["status"], "FAILURE")
+        self.assertEqual(late_payment["error_code"], "TRAINING_PAYMENT_AFTER_EXPIRY")
+        self.assertEqual(
+            booking.guest_order(
+                late_order, f"late-{self.run_id}@example.test"
+            )["tickets"],
+            [],
+        )
         print("PASS: failed payment releases inventory; MySQL expiry procedure expires holds")
 
-    def test_06_ticket_scan_refund_and_live_analytics(self):
+    def test_06_ticket_scan_and_live_analytics(self):
         order_id = booking.reserve_seats(
             self.concert_id, [self.seat_ids[4]],
             "Paid Guest", f"paid-{self.run_id}@example.test", "+905551234505",
@@ -451,25 +531,15 @@ class LiveMySQLAcceptance(unittest.TestCase):
         )
         self.assertEqual(duplicate["result"], "ALREADY_USED")
 
-        eligibility = fetch_one(
-            "SELECT refund_percent, eligible_amount "
-            "FROM v_refund_eligibility WHERE order_id=%s",
-            (order_id,),
+        self.assertEqual(
+            fetch_one(
+                "SELECT COUNT(*) AS count FROM Refunds r "
+                "JOIN Payments p ON p.payment_id=r.payment_id "
+                "WHERE p.order_id=%s",
+                (order_id,),
+            )["count"],
+            0,
         )
-        self.assertEqual(eligibility["refund_percent"], 100)
-        self.assertEqual(float(eligibility["eligible_amount"]), 50.00)
-        deliveries = admin.create_training_delivery(
-            self.admin, order_id, "EMAIL", f"paid-{self.run_id}@example.test"
-        )
-        self.assertIsNone(deliveries)
-        self.assertTrue(
-            any(row["order_id"] == order_id for row in admin.list_deliveries(self.admin))
-        )
-        admin.create_refund(self.admin, order_id, "CUSTOMER_REQUEST")
-        final_order = booking.guest_order(
-            order_id, f"paid-{self.run_id}@example.test"
-        )
-        self.assertEqual(final_order["order_status"], "REFUNDED")
 
         summary = fetch_one(
             "SELECT gross_revenue, refunded_amount, net_revenue "
@@ -477,8 +547,8 @@ class LiveMySQLAcceptance(unittest.TestCase):
             (self.concert_id,),
         )
         self.assertEqual(float(summary["gross_revenue"]), 50.00)
-        self.assertEqual(float(summary["refunded_amount"]), 50.00)
-        self.assertEqual(float(summary["net_revenue"]), 0.00)
+        self.assertEqual(float(summary["refunded_amount"]), 0.00)
+        self.assertEqual(float(summary["net_revenue"]), 50.00)
         self.assertGreaterEqual(
             len(gate.entry_history(self.gate_staff, self.concert_id)), 3
         )
@@ -490,65 +560,57 @@ class LiveMySQLAcceptance(unittest.TestCase):
         )
         print(
             "PASS: paid QR ticket, PDF generation, invalid/valid/duplicate QR scans, "
-            "refund policy, delivery queue, live analytics"
+            "no-refund policy, and live analytics"
         )
 
-    def test_07_refund_policy_tiers(self):
-        for days, expected_percent in ((3, 50), (1.5, 0)):
-            concert_id = admin.create_concert(
-                self.admin,
-                self._concert_values(
-                    f"Acceptance {self.run_id} Refund {days}",
-                    "ON_SALE",
-                    days=days,
-                ),
-            )
-            seat_id = admin.create_seat(
-                self.admin,
-                f"R{self.run_id}{int(days * 10)}",
-                1,
-                1,
-                1,
-                1,
-            )
-            admin.add_seat_to_concert(self.admin, concert_id, seat_id, 50.00)
-            concert_seat_id = fetch_one(
-                "SELECT concert_seat_id FROM ConcertSeats "
-                "WHERE concert_id=%s AND seat_id=%s",
-                (concert_id, seat_id),
-            )["concert_seat_id"]
-            order_id = booking.reserve_seats(
-                concert_id,
-                [concert_seat_id],
-                "Refund Tier Guest",
-                f"refund-{int(days * 10)}-{self.run_id}@example.test",
-                "+905551234506",
-            )
-            booking.prepare_training_payment(order_id)
-            self.assertEqual(
-                booking.process_training_payment(order_id, "SUCCESS"), "PAID"
-            )
-            eligibility = fetch_one(
-                "SELECT refund_percent, eligible_amount "
-                "FROM v_refund_eligibility WHERE order_id=%s",
-                (order_id,),
-            )
-            self.assertEqual(eligibility["refund_percent"], expected_percent)
-            if expected_percent == 50:
-                self.assertEqual(float(eligibility["eligible_amount"]), 25.00)
-                admin.create_refund(self.admin, order_id, "CUSTOMER_REQUEST")
-                refund = fetch_one(
-                    "SELECT r.amount FROM Refunds r JOIN Payments p "
-                    "ON p.payment_id=r.payment_id WHERE p.order_id=%s "
-                    "AND r.status='SUCCESS'",
-                    (order_id,),
-                )
-                self.assertEqual(float(refund["amount"]), 25.00)
-            else:
-                self.assertEqual(float(eligibility["eligible_amount"]), 0.00)
-                with self.assertRaisesRegex(ValueError, "not currently eligible"):
-                    admin.create_refund(self.admin, order_id, "CUSTOMER_REQUEST")
-        print("PASS: live refund view and 50% / 0% refund policy tiers")
+    def test_07_non_refundable_policy_and_cancellation(self):
+        concert_id = admin.create_concert(
+            self.admin,
+            self._concert_values(
+                f"Acceptance {self.run_id} No Refund",
+                "ON_SALE",
+                days=34,
+            ),
+        )
+        policy = fetch_one(
+            "SELECT refund_policy_text FROM Concerts WHERE concert_id=%s",
+            (concert_id,),
+        )["refund_policy_text"]
+        self.assertEqual(policy, admin.NON_REFUNDABLE_POLICY)
+        seat_id = admin.create_seat(
+            self.admin, f"N{self.run_id}", 1, 1, 1, 1
+        )
+        admin.add_seat_to_concert(self.admin, concert_id, seat_id, 50.00)
+        concert_seat_id = fetch_one(
+            "SELECT concert_seat_id FROM ConcertSeats "
+            "WHERE concert_id=%s AND seat_id=%s",
+            (concert_id, seat_id),
+        )["concert_seat_id"]
+        order_id = booking.reserve_seats(
+            concert_id,
+            [concert_seat_id],
+            "Non-refundable Guest",
+            f"no-refund-{self.run_id}@example.test",
+            "+905551234508",
+        )
+        booking.prepare_training_payment(order_id)
+        self.assertEqual(booking.process_training_payment(order_id, "SUCCESS"), "PAID")
+
+        admin.cancel_concert(self.admin, concert_id)
+        after = fetch_one(
+            "SELECT c.status AS concert_status, o.status AS order_status, "
+            "p.status AS payment_status, "
+            "(SELECT COUNT(*) FROM Refunds r WHERE r.payment_id=p.payment_id) "
+            "AS refund_count "
+            "FROM Concerts c JOIN Orders o ON o.concert_id=c.concert_id "
+            "JOIN Payments p ON p.order_id=o.order_id WHERE o.order_id=%s",
+            (order_id,),
+        )
+        self.assertEqual(after["concert_status"], "CANCELLED")
+        self.assertEqual(after["order_status"], "PAID")
+        self.assertEqual(after["payment_status"], "SUCCESS")
+        self.assertEqual(after["refund_count"], 0)
+        print("PASS: ticket sales are non-refundable; cancellation preserves paid history")
 
     def test_08_application_authorization(self):
         with self.assertRaises(AuthorizationError):
@@ -565,9 +627,29 @@ class LiveMySQLAcceptance(unittest.TestCase):
         print("PASS: database staff authentication and service-layer role enforcement")
 
     def test_09_guest_discovery_excludes_acceptance_fixtures(self):
+        all_concerts = booking.list_concerts()
+        management_concerts = booking.list_concerts(include_acceptance=False)
         public_concerts = booking.list_public_concerts()
         self.assertTrue(
+            any(row["title"].startswith("Acceptance ") for row in all_concerts)
+        )
+        self.assertTrue(
+            all(
+                not row["title"].startswith("Acceptance ")
+                for row in management_concerts
+            )
+        )
+        self.assertTrue(
             all(not row["title"].startswith("Acceptance ") for row in public_concerts)
+        )
+        self.assertEqual(
+            {row["title"] for row in public_concerts},
+            {
+                "MANİFEST",
+                "[DEMO] Midnight Skyline Live in Istanbul",
+                "[DEMO] Anatolian Echoes Spring Session",
+                "[DEMO] The Neon Atlas Tour",
+            },
         )
         self.assertTrue(
             any(row["title"].startswith("[DEMO] ") for row in public_concerts),
@@ -606,6 +688,199 @@ class LiveMySQLAcceptance(unittest.TestCase):
         )
         print("PASS: premium customer home renders live MySQL event cards")
 
+    def test_15_staff_login_and_guest_checkout_without_registration(self):
+        app_path = str(Path(PROJECT_ROOT) / "app" / "app.py")
+        login_app = AppTest.from_file(app_path, default_timeout=60)
+        login_app.run()
+        self.assertFalse(
+            any(button.label == "Create Account" for button in login_app.button)
+        )
+        self.assertFalse(
+            any(button.key == "nav-create-account" for button in login_app.button)
+        )
+        next(
+            button for button in login_app.button
+            if button.key == "nav-staff-sign-in"
+        ).click().run()
+        email = next(widget for widget in login_app.text_input if widget.label == "Email")
+        password = next(
+            widget for widget in login_app.text_input if widget.label == "Password"
+        )
+        email.set_value(f"acceptance-admin-{self.run_id}@example.test")
+        password.set_value(self.admin_password)
+        next(
+            button for button in login_app.button if button.label == "Sign In"
+        ).click().run()
+        self.assertFalse(login_app.exception)
+        self.assertEqual(login_app.session_state["staff_actor"]["role"], "ADMIN")
+
+        guest_app = AppTest.from_file(app_path, default_timeout=60)
+        guest_app.run()
+        next(
+            button for button in guest_app.button
+            if button.key == "nav-staff-sign-in"
+        ).click().run()
+        next(
+            button for button in guest_app.button
+            if button.key == "guest-checkout-from-login"
+        ).click().run()
+        self.assertTrue(
+            any("Discover Your Next Live Experience" in item.value
+                for item in guest_app.markdown)
+        )
+
+        invalid_app = AppTest.from_file(app_path, default_timeout=60)
+        invalid_app.run()
+        next(
+            button for button in invalid_app.button
+            if button.key == "nav-staff-sign-in"
+        ).click().run()
+        next(
+            widget for widget in invalid_app.text_input if widget.label == "Email"
+        ).set_value(f"not-a-user-{self.run_id}@example.test")
+        next(
+            widget for widget in invalid_app.text_input if widget.label == "Password"
+        ).set_value("invalid-password")
+        next(
+            button for button in invalid_app.button if button.label == "Sign In"
+        ).click().run()
+        self.assertTrue(
+            any("couldn't verify" in item.value for item in invalid_app.error)
+        )
+        print(
+            "PASS: bcrypt staff login success, invalid-login messaging, and "
+            "guest checkout without a registration route"
+        )
+
+    def test_16_admin_map_creates_and_reprices_a_seat(self):
+        concert_id = admin.create_concert(
+            self.admin,
+            self._concert_values(f"Temporary Admin map UI {self.run_id}", "DRAFT"),
+        )
+        created_seat_id = None
+        try:
+            inventory = admin.list_arena_inventory(self.admin, concert_id)
+            positions, _ = build_arena_seats(inventory, admin_mode=True)
+            new_positions = [
+                seat for seat in positions
+                if seat["physical_seat_id"] is None
+                and seat["seat_id"] is None
+                and seat["admin_selectable"]
+            ][:2]
+            self.assertEqual(len(new_positions), 2)
+            tokens = [
+                f"new:{seat['zone']}:{seat['row_no']}:{seat['seat_no']}"
+                for seat in new_positions
+            ]
+            concert = next(
+                row for row in booking.list_concerts()
+                if row["concert_id"] == concert_id
+            )
+            app = AppTest.from_file(
+                str(Path(PROJECT_ROOT) / "app" / "app.py"),
+                default_timeout=60,
+            )
+            app.session_state["staff_actor"] = {
+                "user_id": self.admin.user_id,
+                "full_name": self.admin.full_name,
+                "role": self.admin.role,
+            }
+            app.session_state["main_navigation"] = "Admin portal"
+            app.session_state["seat_concert"] = concert
+            app.session_state[
+                f"admin-arena-selected-seat-{concert_id}"
+            ] = tokens
+            app.run()
+            self.assertFalse(app.exception)
+            next(
+                widget for widget in app.number_input
+                if widget.label == "Price per selected seat (TRY)"
+            ).set_value(250.0).run()
+            next(
+                button for button in app.button
+                if button.key == f"apply-arena-price-{concert_id}"
+            ).click().run()
+
+            assignments = fetch_all(
+                "SELECT seat.seat_id, seat.block, seat.row_no, seat.seat_no, "
+                "concert_seat.concert_seat_id, concert_seat.price "
+                "FROM ConcertSeats concert_seat "
+                "JOIN Seats seat ON seat.seat_id=concert_seat.seat_id "
+                "WHERE concert_seat.concert_id=%s ORDER BY seat.block, seat.row_no, seat.seat_no",
+                (concert_id,),
+            )
+            self.assertEqual(len(assignments), 2)
+            created_seat_id = [row["seat_id"] for row in assignments]
+            expected_locations = {
+                (seat["zone"], seat["row_no"], seat["seat_no"])
+                for seat in new_positions
+            }
+            self.assertEqual(
+                {
+                    (row["block"], row["row_no"], row["seat_no"])
+                    for row in assignments
+                },
+                expected_locations,
+            )
+            self.assertTrue(all(float(row["price"]) == 250.0 for row in assignments))
+
+            app.session_state[
+                f"admin-arena-selected-seat-{concert_id}"
+            ] = [
+                f"concert:{row['concert_seat_id']}" for row in assignments
+            ]
+            app.run()
+            next(
+                widget for widget in app.number_input
+                if widget.label == "Price per selected seat (TRY)"
+            ).set_value(275.0).run()
+            next(
+                button for button in app.button
+                if button.key == f"apply-arena-price-{concert_id}"
+            ).click().run()
+            updated_price = fetch_one(
+                "SELECT COUNT(*) AS changed_count FROM ConcertSeats "
+                "WHERE concert_id=%s AND price=275.00",
+                (concert_id,),
+            )["changed_count"]
+            self.assertEqual(updated_price, 2)
+            print(
+                "PASS: Admin selected multiple empty arena positions, "
+                "created them, and applied a shared MySQL price"
+            )
+        finally:
+            assigned_seats = fetch_all(
+                "SELECT seat_id FROM ConcertSeats WHERE concert_id=%s",
+                (concert_id,),
+            )
+            if assigned_seats:
+                created_seat_id = [row["seat_id"] for row in assigned_seats]
+            admin.delete_concert(self.admin, concert_id)
+            if created_seat_id:
+                with connection_scope() as connection:
+                    with transaction(connection):
+                        cursor = connection.cursor()
+                        try:
+                            for seat_id in created_seat_id:
+                                cursor.execute(
+                                    "SELECT COUNT(*) FROM ConcertSeats WHERE seat_id=%s",
+                                    (seat_id,),
+                                )
+                                if cursor.fetchone()[0] != 0:
+                                    raise AssertionError(
+                                        "Temporary seat still has a concert assignment."
+                                    )
+                                cursor.execute(
+                                    "DELETE FROM Seats WHERE seat_id=%s",
+                                    (seat_id,),
+                                )
+                                if cursor.rowcount != 1:
+                                    raise AssertionError(
+                                        "Temporary map seat cleanup did not affect one row."
+                                    )
+                        finally:
+                            cursor.close()
+
     def test_10_staff_portals_render_with_role_gating(self):
         app_path = str(Path(PROJECT_ROOT) / "app" / "app.py")
         portal_cases = (
@@ -634,6 +909,18 @@ class LiveMySQLAcceptance(unittest.TestCase):
                 self.assertTrue(
                     any(element.value == expected_title for element in app.title)
                 )
+                if actor.role == "ADMIN":
+                    self.assertNotIn(
+                        "Refunds",
+                        [tab.label for tab in app.tabs],
+                    )
+                    self.assertTrue(
+                        any(
+                            element.value == "Seat pricing"
+                            for element in app.subheader
+                        ),
+                        "The Admin portal did not render the arena seat editor.",
+                    )
                 diagnostics_visible = any(
                     element.value == "Database Diagnostics"
                     for element in app.subheader
@@ -674,7 +961,7 @@ class LiveMySQLAcceptance(unittest.TestCase):
         ).click().run()
         self.assertFalse(app.exception)
 
-        title = f"Acceptance UI {self.run_id}"
+        title = f"Temporary Admin CRUD UI {self.run_id}"
         updated_title = f"{title} Updated"
         concert_id = None
         try:
@@ -691,6 +978,11 @@ class LiveMySQLAcceptance(unittest.TestCase):
                 concert, "The Admin CREATE form did not write the concert."
             )
             concert_id = concert["concert_id"]
+            self.assertNotIn(
+                concert_id,
+                {row["concert_id"] for row in booking.list_public_concerts()},
+                "A DRAFT concert must not appear in customer discovery.",
+            )
 
             app.run()
             concert_selector = next(

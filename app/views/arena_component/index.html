@@ -9,116 +9,193 @@
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; width: 100%; background: transparent; color: #172033; }
+    html, body { margin: 0; width: 100%; background: transparent; color: #352238; }
+    .arena-shell { background: #fff; padding: 8px; border-radius: 14px; }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px 14px;
-      padding: 3px 4px 9px;
+      padding: 3px 4px 10px;
     }
-    .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-    .legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+    .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 11px; }
+    .legend-title { width: 100%; color: #715363; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; white-space: nowrap; }
     .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-    .zoom { display: flex; align-items: center; gap: 5px; }
-    .zoom button {
-      border: 1px solid #cbd5e1;
-      border-radius: 7px;
+    .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .toolbar-actions button {
+      min-height: 31px;
+      border: 1px solid #eadce4;
+      border-radius: 8px;
       background: #fff;
-      color: #312e81;
+      color: #591d39;
       cursor: pointer;
-      font-size: 17px;
+      font: inherit;
+      font-size: 11px;
       font-weight: 700;
-      width: 30px;
-      height: 28px;
-      line-height: 1;
+      padding: 0 9px;
+      transition: background .16s ease, border-color .16s ease, transform .16s ease;
     }
-    .zoom button:hover { border-color: #7c3aed; background: #f5f3ff; }
-    .zoom button.reset { width: auto; padding: 0 8px; font-size: 11px; }
+    .toolbar-actions button:hover { border-color: #d65a87; background: #fff5f8; transform: translateY(-1px); }
+    .toolbar-actions button:focus-visible { outline: 2px solid #d65a87; outline-offset: 2px; }
+    #zoom-reset { display: flex; align-items: center; gap: 5px; }
+    #zoom-level {
+      padding-left: 5px;
+      border-left: 1px solid #eadce4;
+      color: #806879;
+      font-size: 10px;
+    }
     .map-wrap {
+      position: relative;
       overflow: hidden;
-      border: 1px solid #e0e3ef;
+      border: 1px solid #eadce4;
       border-radius: 14px;
-      background: radial-gradient(ellipse at 50% 46%, #ffffff 0%, #f8f8fc 75%, #f0effa 100%);
+      background: radial-gradient(ellipse at 50% 46%, #ffffff 0%, #fff8fb 76%, #f8edf3 100%);
     }
-    svg { display: block; width: 100%; height: auto; min-height: 480px; touch-action: manipulation; }
-    .stage { fill: url(#stage-gradient); stroke: #8b5cf6; stroke-width: 1.5; }
+    svg { display: block; width: 100%; height: auto; min-height: 480px; touch-action: none; cursor: grab; user-select: none; }
+    svg.dragging { cursor: grabbing; }
+    .stage { fill: #591d39; stroke: #352238; stroke-width: 1.5; }
     .stage-text {
       fill: #fff; font-size: 16px; font-weight: 800; letter-spacing: 4px;
       text-anchor: middle; dominant-baseline: middle;
     }
-    .aisle { fill: none; stroke: #a7a7bd; stroke-width: 1; stroke-dasharray: 4 5; }
+    .aisle { fill: none; stroke: #b992a5; stroke-width: 1; stroke-dasharray: 4 5; }
     .aisle-text {
-      fill: #64748b; font-size: 9px; font-weight: 700;
+      fill: #806879; font-size: 9px; font-weight: 700;
       letter-spacing: 2px; text-anchor: middle;
     }
-    .rear-arc { fill: none; stroke: #9b7bea; stroke-width: 1.4; opacity: .8; }
+    .rear-arc { fill: none; stroke: #c4b5e8; stroke-width: 1.4; opacity: .9; }
     .zone-frame { stroke-width: 1.2; fill-opacity: .08; }
-    .zone-frame.vip { fill: #7c3aed; stroke: #8b5cf6; }
-    .zone-frame.orchestra { fill: #4338ca; stroke: #6366f1; }
-    .zone-frame.tribune { fill: #c2410c; stroke: #f97316; }
-    .zone-frame.balcony { fill: #0e7490; stroke: #06b6d4; }
+    .zone-frame.vip { fill: #d4b678; stroke: #b39351; }
+    .zone-frame.premium { fill: #d65a87; stroke: #bb3d6c; }
+    .zone-frame.standard { fill: #c4b5e8; stroke: #9c87d0; }
     .zone-label {
       font-size: 10px; font-weight: 800; text-anchor: middle;
-      dominant-baseline: middle; fill: #27304a;
+      dominant-baseline: middle; fill: #352238;
     }
+    .zone.admin-selectable { cursor: pointer; }
+    .zone.admin-selectable:hover .zone-label { fill: #d65a87; }
     .seat { outline: none; }
-    .seat.available, .seat.held, .seat.sold, .seat.selected { cursor: pointer; }
+    .seat.available, .seat.reserved, .seat.sold, .seat.selected { cursor: pointer; }
     .seat.disabled { cursor: default; }
     .seat .chair-back, .seat .chair-pad, .seat .chair-leg { stroke-width: 1.15; }
-    .seat.available .chair-back, .seat.available .chair-pad, .seat.available .chair-leg { fill: #16a34a; stroke: #166534; }
-    .seat.held .chair-back, .seat.held .chair-pad, .seat.held .chair-leg { fill: #f97316; stroke: #9a3412; }
-    .seat.sold .chair-back, .seat.sold .chair-pad, .seat.sold .chair-leg { fill: #dc2626; stroke: #991b1b; }
-    .seat.selected .chair-back, .seat.selected .chair-pad, .seat.selected .chair-leg { fill: #7c3aed; stroke: #4c1d95; }
-    .seat.disabled .chair-back, .seat.disabled .chair-pad, .seat.disabled .chair-leg { fill: #cbd5e1; stroke: #64748b; }
-    .seat.available:hover .chair-back, .seat.held:hover .chair-back,
-    .seat.sold:hover .chair-back, .seat.selected:hover .chair-back { filter: brightness(1.13); }
-    .seat:focus .chair-back { stroke: #111827; stroke-width: 2; }
-    #message { min-height: 18px; padding: 4px 3px 0; color: #9a3412; font-size: 12px; }
+    .seat.vip .chair-back, .seat.vip .chair-pad, .seat.vip .chair-leg { fill: #d4b678; stroke: #9e7b37; }
+    .seat.premium .chair-back, .seat.premium .chair-pad, .seat.premium .chair-leg { fill: #d65a87; stroke: #a93d65; }
+    .seat.standard .chair-back, .seat.standard .chair-pad, .seat.standard .chair-leg { fill: #c4b5e8; stroke: #8d78be; }
+    .seat.reserved .chair-back, .seat.reserved .chair-pad, .seat.reserved .chair-leg { fill: #f28a36; stroke: #a84c12; }
+    .seat.sold .chair-back, .seat.sold .chair-pad, .seat.sold .chair-leg { fill: #9ca3af; stroke: #626873; }
+    .seat.selected .chair-back, .seat.selected .chair-pad, .seat.selected .chair-leg { fill: #059669; stroke: #065f46; }
+    .seat.disabled .chair-back, .seat.disabled .chair-pad, .seat.disabled .chair-leg { fill: #d1d5db; stroke: #9ca3af; }
+    .seat:not(.disabled):hover .chair-back { filter: brightness(1.12); }
+    .seat:focus .chair-back { stroke: #352238; stroke-width: 2; }
+    .seat.admin-selectable { cursor: pointer; }
+    .seat.admin-selectable:hover .chair-back { stroke: #591d39; stroke-width: 2; }
+    .admin-legend { display: none; }
+    body.admin-mode .admin-legend { display: inline-flex; }
+    .seat-tooltip {
+      position: absolute;
+      z-index: 4;
+      max-width: 245px;
+      padding: 8px 10px;
+      border: 1px solid #eadce4;
+      border-radius: 9px;
+      background: rgba(53, 34, 56, .96);
+      box-shadow: 0 8px 24px rgba(53, 34, 56, .18);
+      color: #fff;
+      font-size: 11px;
+      line-height: 1.5;
+      pointer-events: none;
+      white-space: pre-line;
+    }
+    .seat-tooltip[hidden] { display: none; }
+    #message { min-height: 18px; padding: 5px 3px 0; color: #9a4a21; font-size: 11px; }
+    .arena-help { padding: 8px 4px 1px; color: #715363; font-size: 11px; line-height: 1.5; }
+    .arena-shell:fullscreen, .arena-shell.expanded {
+      position: fixed;
+      z-index: 2147483000;
+      inset: 12px;
+      overflow: auto;
+      padding: 12px;
+      background: #fff5f8;
+    }
+    .arena-shell:fullscreen .map-wrap, .arena-shell.expanded .map-wrap { height: calc(100vh - 112px); }
+    .arena-shell:fullscreen svg, .arena-shell.expanded svg { height: 100%; min-height: 0; }
+    @media (max-width: 720px) {
+      .arena-shell { padding: 4px; }
+      .toolbar { align-items: flex-start; }
+      .legend { gap: 6px 9px; }
+      .legend-item { font-size: 10px; }
+      svg { min-height: 350px; }
+      .arena-shell:fullscreen, .arena-shell.expanded { inset: 0; border-radius: 0; padding: 8px; }
+    }
   </style>
 </head>
 <body>
-  <div class="toolbar">
-    <div class="legend" aria-label="Seat status legend">
-      <span class="legend-item"><i class="swatch" style="background:#16a34a"></i>Available</span>
-      <span class="legend-item"><i class="swatch" style="background:#f97316"></i>Held</span>
-      <span class="legend-item"><i class="swatch" style="background:#dc2626"></i>Sold</span>
-      <span class="legend-item"><i class="swatch" style="background:#7c3aed"></i>Selected</span>
-      <span class="legend-item"><i class="swatch" style="background:#cbd5e1"></i>Unavailable</span>
+  <div class="arena-shell" id="arena-shell">
+    <div class="toolbar">
+      <div class="legend" aria-label="Seat category and status legend">
+        <span class="legend-title">Seat categories</span>
+        <span class="legend-item"><i class="swatch" style="background:#d4b678"></i>VIP · Available</span>
+        <span class="legend-item"><i class="swatch" style="background:#d65a87"></i>Premium · Available</span>
+        <span class="legend-item"><i class="swatch" style="background:#c4b5e8"></i>Standard · Available</span>
+        <span class="legend-item"><i class="swatch" style="background:#9ca3af"></i>Sold</span>
+        <span class="legend-item"><i class="swatch" style="background:#f28a36"></i>Reserved</span>
+        <span class="legend-item"><i class="swatch" style="background:#059669"></i>Selected</span>
+        <span class="legend-item"><i class="swatch" style="background:#d1d5db"></i>Unavailable</span>
+        <span class="legend-item admin-legend"><i class="swatch" style="background:#d1d5db"></i>Unconfigured · click to add</span>
+      </div>
+      <div class="toolbar-actions" aria-label="Arena view controls">
+        <button id="zoom-out" type="button" aria-label="Zoom out">Zoom Out</button>
+        <button id="zoom-reset" type="button" aria-label="Reset view">Reset View <span id="zoom-level">100%</span></button>
+        <button id="zoom-in" type="button" aria-label="Zoom in">Zoom In</button>
+        <button id="expand-arena" type="button" aria-label="Expand arena">Expand</button>
+      </div>
     </div>
-    <div class="zoom" aria-label="Arena zoom controls">
-      <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-      <button id="zoom-reset" class="reset" type="button" aria-label="Reset zoom">100%</button>
-      <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
-    </div>
-  </div>
-  <div class="map-wrap">
-    <svg id="arena" viewBox="0 0 1000 650" role="group" aria-label="Interactive concert arena seat map">
+    <div class="map-wrap" id="map-wrap">
+    <svg id="arena" viewBox="0 0 1000 650" role="group" tabindex="0" aria-label="Interactive concert arena seat map">
       <defs>
         <linearGradient id="stage-gradient" x1="0" x2="1" y1="0" y2="1">
-          <stop offset="0" stop-color="#312e81"></stop>
-          <stop offset=".55" stop-color="#7c3aed"></stop>
-          <stop offset="1" stop-color="#a855f7"></stop>
+          <stop offset="0" stop-color="#591d39"></stop>
+          <stop offset="1" stop-color="#352238"></stop>
         </linearGradient>
       </defs>
       <g id="scene"></g>
     </svg>
+      <div class="seat-tooltip" id="seat-tooltip" role="tooltip" hidden></div>
+    </div>
+    <div id="message" aria-live="polite"></div>
+    <div class="arena-help">Scroll to zoom · Drag to pan · Use a trackpad to scroll or pinch · Arrow keys move between seats · Press Enter or Space to select · Reset View restores the arena.</div>
   </div>
-  <div id="message" aria-live="polite"></div>
   <script>
     const parentWindow = window.parent;
     const svg = document.getElementById("arena");
     const scene = document.getElementById("scene");
     const message = document.getElementById("message");
+    const tooltip = document.getElementById("seat-tooltip");
+    const mapWrap = document.getElementById("map-wrap");
+    const arenaShell = document.getElementById("arena-shell");
+    const zoomLabel = document.getElementById("zoom-level");
+    const expandButton = document.getElementById("expand-arena");
     const baseWidth = 1000;
     const baseHeight = 650;
+    const minZoom = 0.75;
+    const maxZoom = 3;
     let args = { seats: [], selected_ids: [], max_tickets: 6 };
     let zoom = 1;
+    let viewX = 0;
+    let viewY = 0;
+    let viewKey = null;
     let localSelectedIds = null;
     let latestServerSelectedIds = [];
     let pendingSelectedIds = null;
     let pendingSyncTimer = null;
+    let viewAnimation = null;
+    let gesture = null;
+    let pointerDownSeat = null;
+    let didDrag = false;
+    let suppressClick = false;
+    const pointers = new Map();
 
     function send(type, extra = {}) {
       parentWindow.postMessage(
@@ -134,29 +211,157 @@
     }
 
     function categoryClass(category) {
-      return ({
-        VIP: "vip",
-        Orchestra: "orchestra",
-        Tribune: "tribune",
-        Balcony: "balcony"
-      })[category] || "unmapped";
+      if (category === "VIP") return "vip";
+      if (category === "Orchestra") return "premium";
+      if (category === "Tribune" || category === "Balcony") return "standard";
+      return "standard";
     }
 
     function statusClass(status, selected) {
       if (selected) return "selected";
       if (status === "AVAILABLE") return "available";
-      if (status === "HELD") return "held";
+      if (status === "HELD") return "reserved";
       if (status === "SOLD") return "sold";
       return "disabled";
     }
 
     function normalizeIds(values) {
+      if (args.mode === "admin") {
+        return [...new Set((values || []).map(String).filter(Boolean))].sort();
+      }
       return [...new Set((values || []).map(Number).filter(Number.isInteger))]
         .sort((left, right) => left - right);
     }
 
     function sameIds(left, right) {
       return left.length === right.length && left.every((id, index) => id === right[index]);
+    }
+
+    function viewStorageKey() {
+      return `concerthub-arena-view-${args.view_key || "default"}`;
+    }
+
+    function saveView() {
+      try {
+        sessionStorage.setItem(viewStorageKey(), JSON.stringify({ zoom, viewX, viewY }));
+      } catch (error) {
+        message.textContent = "This browser could not save the arena view position.";
+      }
+    }
+
+    function restoreView() {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(viewStorageKey()) || "null");
+        if (saved && Number.isFinite(saved.zoom)) {
+          zoom = Math.max(minZoom, Math.min(maxZoom, saved.zoom));
+          viewX = Number.isFinite(saved.viewX) ? saved.viewX : 0;
+          viewY = Number.isFinite(saved.viewY) ? saved.viewY : 0;
+        } else {
+          zoom = 1;
+          viewX = 0;
+          viewY = 0;
+        }
+      } catch (error) {
+        zoom = 1;
+        viewX = 0;
+        viewY = 0;
+      }
+      clampView();
+    }
+
+    function viewSize() {
+      return { width: baseWidth / zoom, height: baseHeight / zoom };
+    }
+
+    function stopViewAnimation() {
+      if (viewAnimation !== null) cancelAnimationFrame(viewAnimation);
+      viewAnimation = null;
+    }
+
+    function clampView() {
+      const { width, height } = viewSize();
+      const minX = (baseWidth - width) / 2;
+      const minY = (baseHeight - height) / 2;
+      viewX = zoom < 1 ? minX : Math.max(0, Math.min(baseWidth - width, viewX));
+      viewY = zoom < 1 ? minY : Math.max(0, Math.min(baseHeight - height, viewY));
+    }
+
+    function updateViewBox(persist = true) {
+      clampView();
+      const { width, height } = viewSize();
+      svg.setAttribute(
+        "viewBox",
+        `${viewX.toFixed(2)} ${viewY.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)}`
+      );
+      zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      if (persist) saveView();
+    }
+
+    function setView(nextZoom, nextX, nextY, smooth = false) {
+      stopViewAnimation();
+      if (!smooth) {
+        zoom = nextZoom;
+        viewX = nextX;
+        viewY = nextY;
+        updateViewBox();
+        return;
+      }
+      const start = { zoom, x: viewX, y: viewY };
+      const end = { zoom: nextZoom, x: nextX, y: nextY };
+      const startedAt = performance.now();
+      const duration = 150;
+      function frame(now) {
+        const progress = Math.min(1, (now - startedAt) / duration);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        zoom = start.zoom + (end.zoom - start.zoom) * eased;
+        viewX = start.x + (end.x - start.x) * eased;
+        viewY = start.y + (end.y - start.y) * eased;
+        updateViewBox();
+        if (progress < 1) {
+          viewAnimation = requestAnimationFrame(frame);
+        } else {
+          viewAnimation = null;
+        }
+      }
+      viewAnimation = requestAnimationFrame(frame);
+    }
+
+    function screenToWorld(clientX, clientY) {
+      const point = svg.createSVGPoint();
+      point.x = clientX;
+      point.y = clientY;
+      const transformed = point.matrixTransform(svg.getScreenCTM().inverse());
+      return { x: transformed.x, y: transformed.y };
+    }
+
+    function zoomAt(clientX, clientY, nextZoom, smooth = false) {
+      const focal = screenToWorld(clientX, clientY);
+      const rect = svg.getBoundingClientRect();
+      const boundedZoom = Math.max(minZoom, Math.min(maxZoom, nextZoom));
+      const width = baseWidth / boundedZoom;
+      const height = baseHeight / boundedZoom;
+      const ratioX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const ratioY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      setView(
+        boundedZoom,
+        focal.x - ratioX * width,
+        focal.y - ratioY * height,
+        smooth
+      );
+    }
+
+    function changeZoom(factor) {
+      const rect = svg.getBoundingClientRect();
+      zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, zoom * factor, true);
+    }
+
+    function panByPixels(deltaX, deltaY) {
+      stopViewAnimation();
+      const rect = svg.getBoundingClientRect();
+      const { width, height } = viewSize();
+      viewX -= deltaX * width / rect.width;
+      viewY -= deltaY * height / rect.height;
+      updateViewBox();
     }
 
     function zoneMarkup(seats) {
@@ -173,10 +378,16 @@
         const minY = Math.min(...ys) - 7;
         const maxY = Math.max(...ys) + 7;
         const category = zoneSeats[0].category;
+        const style = categoryClass(category);
         const labelY = zone.startsWith("B") ? minY - 7 : minY - 8;
+        const selectable = args.mode === "admin" &&
+          zoneSeats.some((seat) => seat.admin_selectable);
         return `
-          <g class="zone ${categoryClass(category)}" aria-label="${xml(zone)} ${xml(category)}">
-            <rect class="zone-frame ${categoryClass(category)}"
+          <g class="zone ${style}${selectable ? " admin-selectable" : ""}"
+            data-zone="${xml(zone)}" role="${selectable ? "button" : "img"}"
+            aria-label="${xml(zone)} ${xml(category)}${selectable ? ", select block" : ""}"
+            tabindex="${selectable ? "0" : "-1"}">
+            <rect class="zone-frame ${style}"
               x="${minX.toFixed(1)}" y="${minY.toFixed(1)}"
               width="${(maxX - minX).toFixed(1)}" height="${(maxY - minY).toFixed(1)}"
               rx="9"></rect>
@@ -188,25 +399,39 @@
 
     function seatMarkup(seat, selectedIds) {
       const seatId = seat.seat_id === null ? "" : String(seat.seat_id);
-      const selected = seatId !== "" && selectedIds.has(seatId);
+      const actionId = args.mode === "admin"
+        ? String(seat.admin_token || "")
+        : seatId;
+      const selected = actionId !== "" && selectedIds.has(actionId);
       const state = statusClass(seat.status, selected);
+      const style = categoryClass(seat.category);
       const realSeat = seatId !== "";
-      const label = `${seat.block} · ${seat.seat_label}`;
-      const status = selected ? "Selected" : ({
+      let status = selected ? "Selected" : ({
         AVAILABLE: "Available",
-        HELD: "Held",
+        HELD: "Reserved",
         SOLD: "Sold",
-        BLOCKED: "Unavailable"
+        BLOCKED: "Unavailable",
+        UNASSIGNED: "Not assigned to this concert"
       })[seat.status] || "Unavailable";
-      const price = seat.price === null ? "No ticket assigned in MySQL" : `TRY ${seat.price}`;
-      const title = `Block ${seat.block} · Seat ${seat.seat_label} · ${seat.category} · ${price} · ${status}`;
-      const selectable = realSeat && (
-        seat.status === "AVAILABLE" || selected
-      );
+      if (
+        args.mode === "admin" &&
+        !realSeat &&
+        seat.physical_seat_id === null
+      ) {
+        status = "Unconfigured — click to create";
+      }
+      const price = seat.price === null ? "Not assigned" : `TRY ${seat.price}`;
+      const title = `Block ${seat.block}\nRow ${seat.row_label || seat.row_no} · Seat ${seat.seat_no}\nCategory: ${seat.category}\nPrice: ${price}\nAvailability: ${status}`;
+      const selectable = args.mode === "admin"
+        ? Boolean(seat.admin_selectable)
+        : realSeat && (seat.status === "AVAILABLE" || selected);
+      const adminSelectable = args.mode === "admin" && selectable;
       return `
-        <g class="seat ${state}" data-seat-id="${realSeat ? xml(seatId) : ""}"
-          data-selectable="${selectable}" role="button"
-          aria-label="${xml(title)}" aria-disabled="${!selectable}"
+        <g class="seat ${state} ${style}${adminSelectable ? " admin-selectable" : ""}"
+          data-seat-id="${selectable ? xml(actionId) : ""}"
+          data-selectable="${selectable}" data-title="${xml(title)}"
+          data-x="${Number(seat.x).toFixed(2)}" data-y="${Number(seat.y).toFixed(2)}"
+          role="button" aria-label="${xml(title)}" aria-disabled="${!selectable}"
           tabindex="${selectable ? "0" : "-1"}"
           transform="translate(${Number(seat.x).toFixed(2)} ${Number(seat.y).toFixed(2)})">
           <title>${xml(title)}</title>
@@ -218,6 +443,7 @@
 
     function render() {
       const seats = Array.isArray(args.seats) ? args.seats : [];
+      const focusedSeatId = document.activeElement?.closest?.(".seat")?.dataset.seatId;
       const selectedIds = new Set(
         (localSelectedIds ?? args.selected_ids ?? []).map(String)
       );
@@ -233,39 +459,14 @@
         <path class="rear-arc" d="M220 508 Q500 676 780 508"></path>`;
       scene.innerHTML = stage + zoneMarkup(seats) +
         seats.map((seat) => seatMarkup(seat, selectedIds)).join("");
-      updateViewBox();
+      if (focusedSeatId) {
+        scene.querySelector(`.seat[data-seat-id="${CSS.escape(focusedSeatId)}"]`)?.focus();
+      }
+      updateViewBox(false);
       send("streamlit:setFrameHeight", { height: 700 });
     }
 
-    function updateViewBox() {
-      const width = baseWidth / zoom;
-      const height = baseHeight / zoom;
-      svg.setAttribute(
-        "viewBox",
-        `${((baseWidth - width) / 2).toFixed(2)} ${((baseHeight - height) / 2).toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)}`
-      );
-      document.getElementById("zoom-reset").textContent = `${Math.round(zoom * 100)}%`;
-    }
-
-    function changeZoom(amount) {
-      zoom = Math.max(0.75, Math.min(2.2, zoom + amount));
-      updateViewBox();
-    }
-
-    function toggleSeat(seatId) {
-      const selected = new Set(
-        (localSelectedIds ?? args.selected_ids ?? []).map(String)
-      );
-      const id = String(seatId);
-      if (selected.has(id)) {
-        selected.delete(id);
-      } else if (selected.size >= Number(args.max_tickets || 6)) {
-        message.textContent = `You can select at most ${args.max_tickets} seats for this concert.`;
-        return;
-      } else {
-        selected.add(id);
-      }
-      message.textContent = "";
+    function updateSelection(selected) {
       localSelectedIds = normalizeIds(Array.from(selected));
       args.selected_ids = localSelectedIds;
       pendingSelectedIds = [...localSelectedIds];
@@ -286,31 +487,325 @@
       });
     }
 
+    function toggleSeats(seatIds) {
+      const selected = new Set(
+        (localSelectedIds ?? args.selected_ids ?? []).map(String)
+      );
+      const ids = [...new Set(seatIds.map(String))];
+      if (!ids.length) return;
+      const allSelected = ids.every((id) => selected.has(id));
+      if (allSelected) {
+        ids.forEach((id) => selected.delete(id));
+      } else if (selected.size >= Number(args.max_tickets || 6)) {
+        const limitLabel = args.mode === "admin"
+          ? "seats for this concert"
+          : "seats for this order";
+        message.textContent = `You can select at most ${args.max_tickets} ${limitLabel}.`;
+        return;
+      } else {
+        const combined = new Set([...selected, ...ids]);
+        if (combined.size > Number(args.max_tickets || 6)) {
+          const limitLabel = args.mode === "admin"
+            ? "seats for this concert"
+            : "seats for this order";
+          message.textContent = `You can select at most ${args.max_tickets} ${limitLabel}.`;
+          return;
+        }
+        ids.forEach((id) => selected.add(id));
+      }
+      message.textContent = "";
+      updateSelection(selected);
+    }
+
+    function toggleZone(zoneName) {
+      if (args.mode !== "admin") return;
+      const ids = (args.seats || [])
+        .filter((seat) => seat.zone === zoneName && seat.admin_selectable)
+        .map((seat) => seat.admin_token)
+        .filter(Boolean);
+      toggleSeats(ids);
+    }
+
+    function seatFromTarget(target) {
+      return target instanceof Element ? target.closest(".seat") : null;
+    }
+
+    function showTooltip(seat, clientX, clientY) {
+      if (!seat) {
+        tooltip.hidden = true;
+        return;
+      }
+      tooltip.textContent = seat.dataset.title || "";
+      tooltip.hidden = false;
+      const bounds = mapWrap.getBoundingClientRect();
+      const left = Math.min(clientX - bounds.left + 12, bounds.width - tooltip.offsetWidth - 8);
+      const top = Math.min(clientY - bounds.top + 12, bounds.height - tooltip.offsetHeight - 8);
+      tooltip.style.left = `${Math.max(8, left)}px`;
+      tooltip.style.top = `${Math.max(8, top)}px`;
+    }
+
+    function nearestSeatInDirection(currentSeat, key) {
+      const x = Number(currentSeat.dataset.x);
+      const y = Number(currentSeat.dataset.y);
+      const seats = [...scene.querySelectorAll('.seat[data-selectable="true"]')];
+      const candidates = seats.map((seat) => {
+        const dx = Number(seat.dataset.x) - x;
+        const dy = Number(seat.dataset.y) - y;
+        const forward = key === "ArrowRight" ? dx : key === "ArrowLeft" ? -dx :
+          key === "ArrowDown" ? dy : -dy;
+        return { seat, dx, dy, forward };
+      }).filter((candidate) => candidate.forward > 0);
+      candidates.sort((a, b) => {
+        const scoreA = Math.hypot(a.dx, a.dy) + Math.abs(a.forward) * 0.35;
+        const scoreB = Math.hypot(b.dx, b.dy) + Math.abs(b.forward) * 0.35;
+        return scoreA - scoreB;
+      });
+      return candidates[0]?.seat;
+    }
+
+    function pointerPoint(event) {
+      return { x: event.clientX, y: event.clientY };
+    }
+
+    function capturePointer(event) {
+      if (
+        event.isTrusted &&
+        typeof svg.setPointerCapture === "function" &&
+        !svg.hasPointerCapture(event.pointerId)
+      ) {
+        svg.setPointerCapture(event.pointerId);
+      }
+    }
+
+    function beginGesture() {
+      const points = [...pointers.values()];
+      if (points.length === 1) {
+        const point = points[0];
+        gesture = {
+          type: "pan",
+          startX: point.x,
+          startY: point.y,
+          viewX,
+          viewY
+        };
+        svg.classList.add("dragging");
+        return;
+      }
+      if (points.length >= 2) {
+        const [first, second] = points;
+        const midpoint = {
+          x: (first.x + second.x) / 2,
+          y: (first.y + second.y) / 2
+        };
+        gesture = {
+          type: "pinch",
+          distance: Math.hypot(second.x - first.x, second.y - first.y),
+          zoom,
+          focal: screenToWorld(midpoint.x, midpoint.y)
+        };
+        svg.classList.add("dragging");
+      }
+    }
+
+    svg.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      stopViewAnimation();
+      pointers.set(event.pointerId, pointerPoint(event));
+      pointerDownSeat = seatFromTarget(event.target);
+      didDrag = false;
+      beginGesture();
+    });
+
+    window.addEventListener("pointermove", (event) => {
+      if (!pointers.has(event.pointerId)) return;
+      const point = pointerPoint(event);
+      pointers.set(event.pointerId, point);
+      if (pointers.size === 1 && gesture?.type === "pan") {
+        const deltaX = point.x - gesture.startX;
+        const deltaY = point.y - gesture.startY;
+        if (Math.hypot(deltaX, deltaY) > 4 && !didDrag) {
+          didDrag = true;
+          capturePointer(event);
+        }
+        const rect = svg.getBoundingClientRect();
+        const { width, height } = viewSize();
+        viewX = gesture.viewX - deltaX * width / rect.width;
+        viewY = gesture.viewY - deltaY * height / rect.height;
+        updateViewBox();
+      } else if (pointers.size >= 2 && gesture?.type === "pinch") {
+        const [first, second] = [...pointers.values()];
+        const distance = Math.hypot(second.x - first.x, second.y - first.y);
+        const midpoint = {
+          x: (first.x + second.x) / 2,
+          y: (first.y + second.y) / 2
+        };
+        capturePointer(event);
+        zoom = Math.max(minZoom, Math.min(maxZoom, gesture.zoom * distance / gesture.distance));
+        const rect = svg.getBoundingClientRect();
+        const { width, height } = viewSize();
+        viewX = gesture.focal.x - (midpoint.x - rect.left) / rect.width * width;
+        viewY = gesture.focal.y - (midpoint.y - rect.top) / rect.height * height;
+        didDrag = true;
+        updateViewBox();
+      }
+      if (!didDrag && !pointers.size) showTooltip(seatFromTarget(event.target), event.clientX, event.clientY);
+    });
+
+    window.addEventListener("pointerup", (event) => {
+      pointers.delete(event.pointerId);
+      if (didDrag) {
+        suppressClick = true;
+        window.setTimeout(() => { suppressClick = false; }, 0);
+        pointerDownSeat = null;
+      }
+      if (pointers.size === 1) {
+        beginGesture();
+      } else if (pointers.size === 0) {
+        gesture = null;
+        svg.classList.remove("dragging");
+      }
+    });
+
+    window.addEventListener("pointercancel", (event) => {
+      pointers.delete(event.pointerId);
+      gesture = null;
+      pointerDownSeat = null;
+      svg.classList.remove("dragging");
+    });
+
+    svg.addEventListener("pointerover", (event) => {
+      if (!pointers.size) showTooltip(seatFromTarget(event.target), event.clientX, event.clientY);
+    });
+    svg.addEventListener("pointermove", (event) => {
+      if (!pointers.size) showTooltip(seatFromTarget(event.target), event.clientX, event.clientY);
+    });
+    svg.addEventListener("pointerout", (event) => {
+      if (!seatFromTarget(event.relatedTarget)) tooltip.hidden = true;
+    });
+
     svg.addEventListener("click", (event) => {
-      const seat = event.target.closest(".seat[data-seat-id]");
-      if (!seat || seat.dataset.selectable !== "true") return;
-      toggleSeat(seat.dataset.seatId);
+      if (suppressClick) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const seat = seatFromTarget(event.target) || pointerDownSeat;
+      pointerDownSeat = null;
+      if (seat && seat.dataset.seatId && seat.dataset.selectable === "true") {
+        toggleSeats([seat.dataset.seatId]);
+        return;
+      }
+      const zone = event.target instanceof Element
+        ? event.target.closest(".zone.admin-selectable")
+        : null;
+      if (zone) toggleZone(zone.dataset.zone);
     });
 
     svg.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      const seat = event.target.closest(".seat[data-seat-id]");
-      if (!seat || seat.dataset.selectable !== "true") return;
+      const seat = seatFromTarget(event.target);
+      if (seat && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+        const nextSeat = nearestSeatInDirection(seat, event.key);
+        if (nextSeat) {
+          event.preventDefault();
+          nextSeat.focus();
+        }
+        return;
+      }
+      const zone = event.target instanceof Element
+        ? event.target.closest(".zone.admin-selectable")
+        : null;
+      if (zone && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        toggleZone(zone.dataset.zone);
+        return;
+      }
+      if (seat && (event.key === "Enter" || event.key === " ")) {
+        if (seat.dataset.selectable !== "true") return;
+        event.preventDefault();
+        toggleSeat(seat.dataset.seatId);
+        return;
+      }
+      const panAmount = 48 / zoom;
+      if (event.key === "ArrowLeft") viewX -= panAmount;
+      else if (event.key === "ArrowRight") viewX += panAmount;
+      else if (event.key === "ArrowUp") viewY -= panAmount;
+      else if (event.key === "ArrowDown") viewY += panAmount;
+      else if (event.key === "+" || event.key === "=") changeZoom(1.2);
+      else if (event.key === "-") changeZoom(1 / 1.2);
+      else if (event.key === "Home") {
+        stopViewAnimation();
+        zoom = 1;
+        viewX = 0;
+        viewY = 0;
+      } else return;
       event.preventDefault();
-      toggleSeat(seat.dataset.seatId);
+      updateViewBox();
     });
 
-    document.getElementById("zoom-in").addEventListener("click", () => changeZoom(0.2));
-    document.getElementById("zoom-out").addEventListener("click", () => changeZoom(-0.2));
+    svg.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const smoothWheel = event.deltaMode === 0;
+      const trackpadPan = event.shiftKey || event.deltaX !== 0 ||
+        (smoothWheel && Math.abs(event.deltaY) < 55 && !event.ctrlKey && !event.metaKey);
+      if (trackpadPan && !event.ctrlKey && !event.metaKey) {
+        const deltaX = event.deltaX || (event.shiftKey ? event.deltaY : 0);
+        panByPixels(-deltaX, -event.deltaY);
+        return;
+      }
+      const factor = Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.08 : 0.002));
+      zoomAt(event.clientX, event.clientY, zoom * factor, true);
+    }, { passive: false });
+
+    document.getElementById("zoom-in").addEventListener("click", () => changeZoom(1.2));
+    document.getElementById("zoom-out").addEventListener("click", () => changeZoom(1 / 1.2));
     document.getElementById("zoom-reset").addEventListener("click", () => {
+      stopViewAnimation();
       zoom = 1;
+      viewX = 0;
+      viewY = 0;
       updateViewBox();
+    });
+
+    expandButton.addEventListener("click", async () => {
+      if (document.fullscreenElement === arenaShell || arenaShell.classList.contains("expanded")) {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        arenaShell.classList.remove("expanded");
+        expandButton.textContent = "Expand";
+        expandButton.setAttribute("aria-label", "Expand arena");
+        return;
+      }
+      try {
+        await arenaShell.requestFullscreen();
+      } catch (error) {
+        arenaShell.classList.add("expanded");
+      }
+      expandButton.textContent = "Exit expanded view";
+      expandButton.setAttribute("aria-label", "Exit expanded arena");
+    });
+
+    document.addEventListener("fullscreenchange", () => {
+      const expanded = document.fullscreenElement === arenaShell ||
+        arenaShell.classList.contains("expanded");
+      expandButton.textContent = expanded ? "Exit expanded view" : "Expand";
+      expandButton.setAttribute("aria-label", expanded ? "Exit expanded arena" : "Expand arena");
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && arenaShell.classList.contains("expanded")) {
+        arenaShell.classList.remove("expanded");
+        expandButton.textContent = "Expand";
+      }
     });
 
     window.addEventListener("message", (event) => {
       if (event.source !== parentWindow || !event.data) return;
       if (event.data.type === "streamlit:render") {
         args = event.data.args || args;
+        document.body.classList.toggle("admin-mode", args.mode === "admin");
+        if (viewKey !== args.view_key) {
+          viewKey = args.view_key;
+          restoreView();
+        }
         latestServerSelectedIds = normalizeIds(args.selected_ids);
         if (
           pendingSelectedIds !== null &&
