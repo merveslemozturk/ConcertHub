@@ -1,173 +1,170 @@
-# Client & Endpoint Developer Report — Technical Evidence Draft
+# Client & Endpoint Developer Report
 
 **Project:** ConcertHub — Smart Concert Ticketing and Seat Reservation System  
 **Squad:** 18  
 **Role:** Client & Endpoint Developer (CED)  
-**Status:** Evidence-backed draft; the final AI-audit reflection and saved
-application screenshots are still pending. One exact MySQL FK errno requirement
-is not verified on the available server; see the test table below.
+**Status:** Implementation summary; live acceptance against the latest
+authoritative schema remains pending because the available MySQL app account
+cannot provision the isolated test database.
 
-## 1. Application Architecture and Technologies
+## 1. Application and Database
 
-The client uses Streamlit and Plotly. Database access is isolated in
-`app/database.py`; role-checked operations live in `app/services/`; English UI
-flows are in `app/app.py`. Configuration comes from `.env`. The application is
-designed for Python, mysql-connector-python, Pandas, Plotly, python-dotenv and
-bcrypt. It does not create a replacement schema or use a local/in-memory
-database.
+ConcertHub is a Streamlit application using Python, mysql-connector-python,
+Pandas, Plotly, python-dotenv, and MySQL/InnoDB. Database operations are
+parameterized and use explicit transaction commit/rollback handling. The
+application does not create, migrate, drop, or reset the database.
 
-## 2. Live MySQL Database Connectivity
+`sql/01_schema_ddl.sql` is the single authoritative schema. It defines the
+11-table database, including `DocumentSequences` for gapless document
+numbering; trigger-generated `Payments.receipt_no` and `Refunds.refund_no`;
+the masked views `v_orders_masked` and `v_ticket_deliveries_masked`; and the
+existing business views, triggers, procedure, and event. There is no
+`IssuedDocuments` table. Masked views, gapless document numbering, the
+500-physical-seat limit, and positive seat/ticket price constraints are
+present in the authoritative DDL. The database enforces the seat limit with
+`trg_seats_bi` and requires `ConcertSeats.price > 0` and
+`Tickets.price_paid > 0`.
 
-The app opens MySQL connections from environment variables, uses parameterized
-queries, and provides commit/rollback transaction handling. Startup checks the
-expected table and view names through `information_schema`. The application was
-connected to the isolated MySQL 8.0.46 test instance on
-`127.0.0.1:3307`/`concerthub_test_squad18` using a local limited-privilege
-account. The pre-existing MySQL 9.7 service on port 3306 was left untouched.
+The source DDL begins with `DROP DATABASE IF EXISTS concerthub`; it must never
+be run against populated or shared data. The available app account was denied
+access to create `concerthub_lab3_test` (MySQL error 1044). Therefore, the latest
+DDL migration and AID seed have not been executed against that isolated target.
+Do not treat the older `concerthub_test_squad18` database as current-schema
+verification.
 
-Environment inspection found Python 3.13.7 and the MySQL CLI tools. The
-separate MySQL 8.0.46 data directory is under the user's Application Support
-folder; Workbench 26.10.0 is installed. The original 9.7 `mysqld` binary
-reports a missing Homebrew library and its service account was not
-authenticated; that separate instance was not changed. The test DDL created
-10 tables, four views, 22 triggers, one procedure, and one enabled expiry event.
-Python dependencies are installed in the ignored local `.venv/`.
+## 2. Implemented Application Flows
 
-The supplied schema script starts with `DROP DATABASE IF EXISTS concerthub`.
-It was copied unchanged for reference and has **not** been executed. Only the
-separate, DROP-free `sql/01_schema_ddl_test.sql` was run against the uniquely
-named isolated test schema.
+The customer portal supports concert discovery, live MySQL seat selection,
+guest checkout, reservation countdown, mock payment, ticket confirmation,
+QR-code display, PDF download, and order lookup. Payment is simulated with a
+mock provider page: no card data is collected (BR-07). The result is written
+to the Payments table as a real provider callback would. Tickets are issued
+only after successful payment.
 
-## 3. Interactive Working Application
+### Admin CRUD
 
-Implemented screens include guest concert discovery, visual seat status,
-guest order lookup and confirmation, an explicitly simulated payment flow,
-staff sign-in, and ADMIN, FINANCE and GATE_STAFF portals. The application does
-not collect card data, TCKN, or staff credentials in reports. No payment,
-email, or SMS provider is integrated; training payments are labelled as
-simulations, and tickets are displayed in the application rather than sent.
+- **Concerts:** ADMIN can create and update concerts, cancel a concert
+  (marking it `CANCELLED` and expiring its pending orders), or delete it when
+  database references permit. The application rejects deletion when tickets
+  have been issued; restrictive foreign keys can also prevent deletion.
+- **Seats and pricing:** ADMIN can create a physical seat and assign it to a
+  concert, assign an existing active seat, create seats from unconfigured
+  arena positions, apply one price to multiple selected seats, and reprice
+  available seats. Unsold, unheld seats can be activated or archived; sold or
+  held seats cannot be archived through this operation.
+- **Orders:** ADMIN can read order summaries and seat/payment status. The
+  customer booking flow creates orders; the Admin order screen is not
+  described as an order-edit or delete form.
 
-The customer seat picker presents one arena overview with the stage, front
-sections, side stands, and a curved rear area. Clicking a mapped block opens
-its real database seats; available seats can be selected/deselected while
-held, sold, and inactive seats are disabled. The compact right-side summary
-updates blocks, seat labels, category, price, count, and total and keeps
-selections while switching blocks. No order is created until the existing
-reservation form is submitted.
+### Staff roles and permissions
 
-## 4. Complete CRUD Lifecycle
+Authentication uses bcrypt. Role checks run in the application services as
+well as the UI:
 
-The live acceptance run verified the Admin UI's concert CREATE, READ, UPDATE,
-and DELETE lifecycle against MySQL using an empty test-only concert.
-Service-level tests also verified seat-price updates and staff creation,
-deactivation, and inactive-login rejection. Reservation, training-payment,
-ticket, delivery-queue, and scan workflows were exercised against MySQL.
-Concert ticket sales are non-refundable; the app does not create refunds.
-Existing financial rows and scan history are preserved. This is not evidence
-that every listed workflow has a complete end-to-end UI CRUD form. Concert
-deletion is blocked when dependent records prevent it.
+- **ADMIN:** concert and seat/pricing management, order and refund management,
+  ticket-delivery resend, staff account creation/deactivation, and database
+  diagnostics.
+- **FINANCE:** live analytics dashboard with revenue, seat occupancy, and
+  historical refund totals.
+- **GATE_STAFF:** ticket validation and entry history.
+- **Customers:** guest checkout and order lookup; customer accounts are not
+  required.
 
-## 5. Database Exception Handling
+Ticket delivery (BR-15) is simulated: no real SMTP or SMS provider is
+integrated. Every delivery attempt is recorded in `TicketDeliveries`; failed
+attempts store an error message and can be resent by an admin.
 
-The client maps MySQL errors 1062, 1451/1217, 1452/1216, 3819 and 1644 to
-English user-facing messages. Live MySQL emitted 1217 for a foreign-key delete
-restriction and 1216 for an invalid reference; exact variants 1451/1452 were
-not observed. Trigger messages that identify a BR rule preserve that
-identifier. Live tests verified duplicate, FK, CHECK and trigger error paths.
+## 3. Payment, Refund, and Document Number Rules
 
-## 6. Live Analytics Dashboard
+The mock provider page first creates an `INITIATED` `Payments` row for the
+exact total of the held seats. On successful mock payment, the transaction
+updates `Payments` to `SUCCESS`, updates the order to `PAID`, and then inserts
+the tickets, in that order. A rejected payment becomes `FAILURE`, the order
+becomes `FAILED`, and held seats are released; no tickets are issued.
 
-Dashboard data is queried on demand from `v_concert_sales_summary`. The app
-displays revenue, net revenue, sold/available/held seats, occupancy, historical
-refund totals, revenue-by-concert and seat-occupancy charts. Refund totals are
-read-only; no refund processing or refund-report section is offered. Order
-summaries are restricted to ADMIN because the existing `v_order_summary`
-exposes raw customer name and email.
+The ADMIN refund screen reads eligibility from `v_refund_eligibility` and
+supports refund initiation, completion, and history. The workflow changes a
+refund from `INITIATED` to `SUCCESS`; trigger-generated refund numbers and
+order/ticket status changes are not manually assigned by the application.
+Eligibility is 100% at least 168 hours before the concert, 50% from 48 to
+less than 168 hours, 0% less than 48 hours before, and 100% for a cancelled
+concert. A successful payment received after a reservation hold expires uses
+the `LATE_PAYMENT` reason and is refunded without issuing a ticket. Refunds
+reach their orders through `Payments`; `Refunds` has no `order_id` column.
 
-## 7. Business Rule Integration
+`Payments.receipt_no` and `Refunds.refund_no` are generated by database
+triggers using `DocumentSequences`; the application does not allocate either
+number.
 
-The application uses ordered `SELECT ... FOR UPDATE` seat-row locks for group
-reservations and rolls back the full group if any seat is unavailable. Live
-tests verified one-winner concurrent reservation, failed/expired seat release,
-ticket issue after a successful training payment, ticket serial validation,
-duplicate scans, and scan history. Role checks are enforced in service
-functions as well as in UI navigation. No email or SMS delivery is offered by
-the application; existing delivery schema records are not changed.
+## 4. Analytics and Privacy
 
-The arena view reads statuses and prices from the existing MySQL view. It uses
-the concert's configured per-order limit, and the 500-seat UI capacity check
-and existing Admin inventory guard remain in place. The reservation service,
-transaction handling, and seat-row locks were not changed for this UI work.
-The map uses only configured database seats; unconfigured and unmapped
-positions are gray and inactive.
+The Finance dashboard reads live rows from `v_concert_sales_summary`, which
+supplies seat counts, occupancy inputs, gross/refunded/net revenue, and
+check-in totals. The charts and KPIs are recalculated from those database
+results on refresh. The ADMIN order report reads `v_order_summary`; the ADMIN
+refund eligibility list reads `v_refund_eligibility`; and seat availability
+and status are read from `v_concert_seat_status`. `v_orders_masked` and
+`v_ticket_deliveries_masked` are present for masked customer data access.
 
-The schema has `pos_x`/`pos_y` seat columns but no authoritative block-to-zone
-mapping, and no separate category column. Category labels are inferred only
-when recognizable text such as VIP, ORCH, or BALC appears in the stored block
-name; otherwise the UI leaves the block unmapped and disabled. In the current
-demo, `DEMO-A-VIP`, `DEMO-A-ORCH`, and `DEMO-A-BALC` are shown illustratively
-at `001`, `004`, and `B1`. These are UI mappings, not approved physical
-positions; no database blocks or seats were fabricated. See
-[schema_coordination.md](./schema_coordination.md). No SQL file or database
-schema was changed.
+## 5. Business Rules and Arena
 
-The supplied schema does not contain masked views or gapless sequential
-document-number objects. These are explicitly pending Database Designer
-coordination; no schema alteration has been made.
+Seat reservation uses row locking and transactional rollback to prevent
+partial group holds. The UI shows only seats present in the selected concert's
+MySQL inventory as purchasable; the order limit comes from the concert record.
+The AID package contains 100 seats across two blocks for its test scenario;
+this is not a reduction of the schema's 500-seat venue maximum. The Admin map
+allows bulk selection and shared pricing while preserving the database's
+positive-price and seat-status constraints.
 
-## 8. Functional Testing and Validation
+## 6. Validation Status
 
-The full acceptance suite, including a live-database-backed arena interaction
-case, passed **13/13 test methods** on the isolated MySQL 8.0.46 database on
-2026-12-08. The arena test selected six seats across two mapped blocks,
-rejected a seventh, confirmed that selections alone create no order, and
-confirmed that the MySQL seats remained AVAILABLE. The suite does **not**
-satisfy the separate exact-code requirement for 1451/1452: this server emitted
-1217 and 1216 for those operations. Refer to
-[mysql_test_results.md](./mysql_test_results.md) for expected versus actual
-results for every live acceptance case.
+The latest local unit run completed **21 tests successfully**. Python
+compilation and `git diff --check` also passed. These checks do not prove
+database integration against the newest DDL.
 
-| Instructor requirement | Evidence | Status |
+### Database exception messages
+
+`friendly_database_error` converts these MySQL error numbers to user-facing
+English messages:
+
+| MySQL error | User-facing message |
+|---|---|
+| 1062 | This record already exists. Check the concert, seat, ticket, or reference number. |
+| 1451 | This item is still referenced by other records and cannot be deleted. |
+| 1452 | A referenced record does not exist. Refresh the form and select a valid item. |
+| 3819 | The values do not meet a database validation rule. Review the required fields and formats. |
+| 1644 | For a trigger message beginning `BR-`, `Business rule BR-XX rejected this action: <trigger details>`; otherwise, `A ConcertHub business rule rejected this action.` |
+
+The implementation also maps MySQL 1217 to the 1451 delete-restriction
+message and 1216 to the 1452 missing-reference message. It does not expose
+raw trigger details except the BR identifier and its rule text for 1644.
+
+| Requirement | Implementation evidence | Verification status |
 |---|---|---|
-| Interactive Working Application | Streamlit connected to isolated MySQL 8. Browser showed the single-arena layout with live blocks and inventory; ADMIN, FINANCE, and GATE_STAFF rendered against the test DB. Training payment and delivery are simulations only. | PASS for tested flows |
-| Complete CRUD Lifecycle | Admin UI CREATE/READ/UPDATE/DELETE of an empty concert verified in MySQL; seat price and staff active status changes verified through services. Order/ticket UI workflows are not claimed as a complete CRUD cycle; refunds are intentionally disabled. | PARTIAL — concert CRUD is verified; not all entity UI lifecycles are verified |
-| Database Exception Handling | Real 1062, 3819, 1644, 1217 and 1216 results were observed and rolled back. The app maps both 1217/1216 and 1451/1452. | PARTIAL — exact live 1451/1452 not observed |
-| Live Analytics Dashboard | Finance KPIs, sales chart, occupancy chart and reports use the supplied MySQL views. Refresh test confirmed a live available-seat KPI change, then restored the seat. | PASS |
+| Interactive application | Streamlit UI backed by MySQL services and role-gated portals | UI and local tests available; current-schema live run pending |
+| CRUD lifecycle | Concert create/update/cancel/delete (delete subject to tickets and foreign keys); seat create/assign/reprice/activate/archive; customer order creation and Admin order read | Latest-schema live acceptance pending isolated DB provisioning |
+| Database errors | `friendly_database_error` maps 1062, 1451/1452, 3819, and 1644 to the messages above | Local unit suite passed earlier; live MySQL behavior against latest DDL pending |
+| Live analytics | Finance dashboard from `v_concert_sales_summary`; order/refund reports from `v_order_summary` and `v_refund_eligibility`; seat status from `v_concert_seat_status` | Query implementation present; latest-schema live query run pending |
+| Payment and tickets | Mock payment, ticket issuance, QR generation, and PDF output | Local functional tests passed where applicable; MySQL acceptance pending |
+| Refund and delivery | `INITIATED` → `SUCCESS`, `LATE_PAYMENT`, simulated delivery records, and Admin **Resend** | Implementation present; latest-schema live acceptance pending |
+| 100-seat AID data | Seed and six business queries are in the repository | Not executed; isolated target could not be created |
 
-| Additional validation | Expected result | Actual result | Status |
-|---|---|---|---|
-| Local unit tests | Focused tests pass | `python -m unittest discover -s tests -p 'test_*.py'`: 18 tests passed | PASS |
-| Python compilation / dependencies | No syntax or dependency errors | Changed Python modules passed `py_compile`; Pylance reported no syntax errors | PASS |
-| Streamlit HTTP | App responds locally | HTTP 200 | PASS |
-| Customer acceptance filtering | Acceptance fixtures hidden, demo concerts shown | Confirmed by live query and browser page | PASS |
-| ADMIN / FINANCE / GATE_STAFF | Each portal renders; Diagnostics is ADMIN-only | All three AppTest renders passed; diagnostics visibility matched role | PASS |
-| Interactive arena UI | Real MySQL blocks/seats display; cross-block selection persists; seat toggles and six-ticket maximum work; no fake seats or premature order | Latest live acceptance test selected six seats, rejected the seventh, toggled one seat off, kept cross-block choices, and verified no order or seat-state write. Browser showed the stage, sections, gray unmapped positions and compact summary. An actual SOLD seat was previously observed disabled; no HELD row exists in current demo data. | PASS for tested cases; reservation not submitted from arena |
-| Workbench GUI connection | Connected session to test schema | Workbench is installed, but GUI profile/connection has not yet been completed | NOT TESTED |
+The earlier `docs/mysql_test_results.md` records a prior acceptance run against
+an older test schema. It is historical evidence only, not proof that the
+current authoritative DDL or AID seed has passed live MySQL acceptance.
 
-See [mysql_test_results.md](./mysql_test_results.md) for measured outputs and
-the exact error-code variance. The test credentials are local-only; passwords
-were not printed or committed. `02_data_seed.sql` and
-`03_business_queries.sql` were not present at handoff;
-`sql/demo_data.sql` is temporary demo inventory and does not replace the final
-seed. Suggested evidence screenshots, none of which are represented as saved
-images, are listed in [screenshot_checklist.md](./screenshot_checklist.md).
+## 7. Remaining Work
 
-## Open schema coordination item
+1. Provision an empty, isolated MySQL 8 test database with DDL permissions.
+2. Apply the authoritative DDL and supplied AID seed only to that database.
+3. Run all six business queries and compare their output with the AID report.
+4. Run live acceptance checks for payment, tickets, refunds, delivery retries,
+   permissions, capacity, and the two-session reservation procedure.
+5. Capture sanitized screenshots for the final report.
 
-The supplied schema retains refund tables and views for historical financial
-records, but the application now enforces a non-refundable ticket policy and
-does not create new refund rows. Existing refund rows are preserved; cancellation
-does not alter paid orders or payments and expires only pending orders.
+## 8. Individual AI Audit Reflection
 
-The supplied DDL does not enforce the 500-seat venue cap; the application checks
-it when assigning seats, but direct SQL writes could exceed it. `ConcertSeats`
-permits a zero price while `Payments.amount` must be positive, so an all-zero
-order cannot complete the payment/ticket lifecycle. Confirm whether the schema
-should enforce the venue cap and whether free admission is in scope. Masked
-views and gapless document numbering are also absent, as noted above.
-
-## 9. Individual AI Audit Reflection
-
-**Not finalized.** Complete the final AI audit first, then write the CED
-member's personal reflection based on the verified implementation and actual
-test results. This placeholder must not be submitted as a final reflection.
+**Pending:** Complete this paragraph after the final AI audit and live
+acceptance. The reflection should describe the CED role's verified work and
+limitations without presenting simulated payment/delivery as real services or
+unexecuted database tests as passing.

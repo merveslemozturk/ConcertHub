@@ -13,31 +13,59 @@ drop, or reset the database.
 - A MySQL account with only the permissions needed by the application
 - Python packages listed in `requirements.txt`
 
-The supplied `sql/01_schema_ddl.sql` is preserved for reference. **Do not run it
-against an existing database:** its first statement is `DROP DATABASE IF EXISTS
-concerthub`. A disposable, explicitly approved development database is required
-if the team wants to execute that script. The application never executes DDL.
-`sql/01_schema_ddl_test.sql` is a separate derived test copy with that DROP
-removed and the schema renamed to `concerthub_test_squad18`. It fails rather
-than overwriting if that schema already exists. Run it only after confirming
-the connected server is the isolated MySQL 8 test instance.
+`sql/01_schema_ddl.sql` is the project's **single authoritative schema**. It
+defines the 11-table InnoDB model, including `DocumentSequences`, database-
+generated `Payments.receipt_no` and `Refunds.refund_no`, and the
+`v_orders_masked` and `v_ticket_deliveries_masked` views. It also defines the
+business views, triggers, procedure, and expiry event. There is no
+`IssuedDocuments` table. `trg_seats_bi` enforces the 500-physical-seat maximum;
+the application also checks venue capacity when managing seats. The
+`ConcertSeats.price` and `Tickets.price_paid` `CHECK` constraints require
+values greater than zero, so zero prices are rejected by MySQL.
 
-The current SQL creates raw-PII view `v_order_summary`, but no masked views or
-gapless document sequence. These remain Database Designer coordination items;
-the application does not modify the schema.
-
-The DDL also does not enforce the 500-seat cap (the application enforces it
-when assigning seats), and it allows zero-priced seats even though payment
-amounts must be positive. An all-zero order is therefore rejected by the
-application; confirm free-ticket policy and any database-level capacity rule
-with the Database Designer.
+The source DDL begins with `DROP DATABASE IF EXISTS concerthub`. **Never execute
+it against a populated or shared database.** The application never executes
+DDL. Any migration or seed run must target a separately approved, empty test
+database with the necessary MySQL privileges. The derived
+`sql/01_schema_ddl_test.sql` is only for the isolated test target; it is not a
+second schema authority.
 
 ## Setup
 
-1. Install Python and MySQL 8. Confirm the server is running and ask the
-   Database Designer for the approved database name and least-privilege app
-   account.
-2. From the project root, create a virtual environment and install dependencies:
+1. Install Python 3.11 or newer, MySQL 8, and the MySQL command-line client.
+   Confirm the MySQL server is running.
+2. From the project root, create a local environment file:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Set the connection values and set `MYSQL_DATABASE=concerthub_lab3_test` for
+   the isolated AID test setup. Never commit `.env` or put database passwords
+   in source code.
+3. If you are preparing the isolated AID test database, first ensure
+   `MYSQL_USER` in `.env` is an authorized migration account; a limited
+   application account may not have the required privileges. Load the settings
+   and run the test-target DDL and seed in this order:
+
+   ```bash
+   set -a
+   source .env
+   set +a
+   mysql --host="$MYSQL_HOST" --port="$MYSQL_PORT" --user="$MYSQL_USER" --password < sql/01_schema_ddl_test.sql
+   mysql --host="$MYSQL_HOST" --port="$MYSQL_PORT" --user="$MYSQL_USER" --password < sql/02_data_seed_aid100.sql
+   ```
+
+   Each command prompts for the MySQL account's password. The test DDL
+   drops and recreates `concerthub_lab3_test`; run it only when that database
+   is disposable and contains no needed data. `sql/01_schema_ddl.sql` is the
+   authoritative source and targets `concerthub`; do not run it against a
+   populated or shared database. The test-target DDL has the same schema
+   definitions and only changes the database name. The AID seed is synthetic
+   and not idempotent; run it once, immediately after the test DDL. The
+   migration account needs database DDL privileges. Before launching the app,
+   set `.env` to the application's least-privilege account.
+4. Install the Python dependencies:
 
    ```bash
    python3 -m venv .venv
@@ -45,42 +73,27 @@ with the Database Designer.
    python -m pip install -r requirements.txt
    ```
 
-3. Create a local environment file and edit it with your own connection details:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   Never commit `.env` or paste database passwords into source code.
-4. Ensure the existing MySQL database has the tables, views, triggers, stored
-   procedure and event described by the supplied DDL. Create production staff
-   accounts only through the team's approved process. The optional demo staff
-   script below is restricted to the isolated local test database.
-5. Start the application:
+5. Start the Streamlit application:
 
    ```bash
    streamlit run run_app.py
    ```
 
+   `run_app.py` is the Streamlit entry point; run it through `streamlit`, not
+   as a standalone `python run_app.py` script.
+
 The application checks connectivity and required objects using
 `information_schema`; it does not change schema state. Detailed database
 diagnostics are shown only inside the ADMIN portal, not on the customer page.
-For the isolated test setup, this check has been verified against the live
-MySQL 8 instance below.
 
-### Local isolated acceptance server
+### Isolated test database
 
-The current macOS test setup uses a separate MySQL 8.0.46 instance at
-`127.0.0.1:3307`, with data under
-`~/Library/Application Support/ConcertHub/mysql8-test-data`. The pre-existing
-Homebrew MySQL 9.7 instance on port 3306 is separate and must not be used for
-these tests. A local admin credential file is stored outside the repository;
-the application uses the limited test account in the ignored `.env`.
-
-The DDL was installed from `sql/01_schema_ddl_test.sql`, not the original
-schema file. That test-only copy has the destructive DROP removed and uses
-`concerthub_test_squad18`. Do not change the target database/port when running
-the acceptance suite.
+Keep test connection settings in the ignored `.env` file and verify its host,
+port, and database name before any database setup. The app account may not have
+`CREATE DATABASE`, `DROP DATABASE`, or DDL privileges; request a DBA-provisioned
+empty test database rather than resetting shared data. The current app account
+was denied access to create `concerthub_lab3_test`, so the migration and AID
+seed have not been verified against that isolated target.
 
 ### MySQL Workbench connection
 
@@ -91,9 +104,8 @@ created or verified**. To create one for the isolated test instance:
    **MySQL Connections**.
 2. Set **Connection Name** to `ConcertHub MySQL 8 Test` and **Connection
    Method** to `Standard (TCP/IP)`.
-3. Enter **Hostname** `127.0.0.1`, **Port** `3307`, **Username**
-   `concerthub_test_app`, and **Default Schema**
-   `concerthub_test_squad18`.
+3. Enter the isolated test host, port, username, and schema configured in
+   `.env`; do not reuse a shared or production connection profile.
 4. Choose **Store in Keychain** (or the equivalent password prompt), then
    read `MYSQL_PASSWORD` from your local, ignored `.env` and enter it directly
    into Workbench. Do not paste it into chat, screenshots, source files, or
@@ -106,29 +118,26 @@ created or verified**. To create one for the isolated test instance:
    SELECT VERSION(), @@port, DATABASE();
    ```
 
-   Expected values begin with MySQL `8.0.46`, port `3307`, and schema
-   `concerthub_test_squad18`. Stop if the port or schema differs; do not run
-   scripts against the pre-existing MySQL 9.7 instance on port 3306.
+   Compare the result with the approved test host, port, and schema. Stop if
+   any value differs from the intended isolated target.
 
-The Workbench account is intentionally limited to the test schema. Do not run
-the original `sql/01_schema_ddl.sql` from Workbench; it contains a destructive
-DROP DATABASE statement. The test DDL has already been installed in the
-isolated test schema.
+Use a least-privilege app account for application testing. Do not run
+`sql/01_schema_ddl.sql` from Workbench against a populated database; it
+contains a destructive DROP DATABASE statement. The latest authoritative DDL
+has not yet been installed in the isolated test target because the current app
+account lacks database-creation privileges.
 
-### Temporary demo inventory
+### AID 100-seat test data
 
-`sql/demo_data.sql` is a DML-only, repeatable demo fixture for the isolated
-test database. It inserts three future `[DEMO]` concerts and VIP, Orchestra,
-and Balcony seat categories at different prices. It is not the final team seed
-and does not replace `02_data_seed.sql`. Use the Workbench profile above and
-confirm the schema before opening and executing this file. It requires an
-active ADMIN row to assign `created_by`. The script does not delete or replace
-financial records, tickets, or scan history.
-
-Customer discovery hides `Acceptance ` fixtures; `[DEMO]` records remain
-visible and are clearly labelled. Finance reports can include acceptance-test
-fixtures, so those reports must be presented as isolated test data, not actual
-sales.
+The supplied AID package is represented by `sql/02_data_seed_aid100.sql` and
+`sql/03_business_queries_aid100.sql`. The seed describes 100 physical seats in
+two blocks and four concerts; 100 is the fixture size, not a change to the
+DDL's 500-seat maximum. It includes order, payment, ticket, delivery, refund,
+and scan examples. It contains synthetic fixed records and is not idempotent:
+never run it against a populated database. The application account currently
+lacks permission to create `concerthub_lab3_test`, so the seed has not been
+run against that isolated target. The analytical queries are read-only; test
+the supplied concurrency procedure only in an isolated database.
 
 ## Portals
 
@@ -139,8 +148,17 @@ sales.
   clicking them directly.
 - **Admin:** manage concerts, seats/prices, orders, and staff activation.
   Block labels select a whole arena section; individual chairs remain selectable.
-- **Finance:** live KPI dashboard and sales reports from MySQL views. Existing
-  refund totals are read-only historical figures.
+- **Admin refunds:** inspect eligible orders using `v_refund_eligibility`,
+  initiate and complete refunds, and review refund history. Late successful
+  payments after a hold expires use the `LATE_PAYMENT` refund path. The refund
+  rate is 100% at least 168 hours before the concert, 50% at least 48 hours
+  before, 0% less than 48 hours before, and 100% for a cancelled concert.
+- **Ticket delivery:** Ticket delivery (BR-15) is simulated: no real SMTP or
+  SMS provider is integrated. Every delivery attempt is recorded in
+  TicketDeliveries; failed attempts store an error message and can be resent
+  by an admin.
+- **Finance:** live KPI dashboard and sales, revenue, and refund reports from
+  MySQL views.
 - **Gate staff:** validate QR tokens or serial numbers manually, capture a QR
   with the browser camera, upload a QR image, and inspect entry history. Camera
   access depends on browser permission and camera hardware.
@@ -174,7 +192,7 @@ saves them to MySQL; the complete batch is applied in one transaction.
 ### Development-only demo staff accounts
 
 The optional seed script inserts missing ADMIN, FINANCE, and GATE_STAFF demo
-accounts into **only** `127.0.0.1:3307/concerthub_test_squad18`. It refuses
+accounts into **only** `127.0.0.1:3307/concerthub_lab3_test`. It refuses
 remote hosts, other ports/schemas, and non-MySQL-8 servers, requires an explicit
 confirmation flag, hashes generated passwords with bcrypt, and never updates
 existing accounts. It is not a production or final seed file.
@@ -193,8 +211,9 @@ target check, stop and inspect `.env`; do not weaken the guard or point it at
 another database.
 
 Never include the printed passwords in source control, screenshots, or reports.
-This script has not been run as part of implementation; no demo staff
-credentials have been created or tested by it.
+This script has not been run against the current isolated target because its
+database is not provisioned for the app account; no claim is made that the
+accounts were created there.
 
 ### Digital tickets and QR scanning
 
@@ -205,7 +224,8 @@ details. Failed payments do not issue tickets. Gate staff may validate the
 displayed QR with a camera capture or uploaded image; image decoding is local
 to the app, and the decoded token is passed to the existing MySQL-backed gate
 validator so valid and rejected attempts continue to be audited in `ScanLogs`.
-Tickets are displayed in the app; the application does not send email or SMS.
+Tickets are displayed in the app. Delivery rows are simulated; the application
+does not send real email or SMS.
 The confirmation and each PDF page instruct guests to save a screenshot or PDF,
 warn that tickets which cannot be presented cannot be used for entry, and explain
 that Gate Staff can validate either the QR code or the printed ticket number.
@@ -223,20 +243,15 @@ summary. The schema has no authoritative block-to-zone mapping or separate
 ticket-category field, so the Database Designer must confirm physical positions
 before production use. See `docs/schema_coordination.md`.
 
-`sql/proposed_arena_500_seat_seed.sql` is a separate **proposal only** for
-reviewing a full 500-seat demo inventory. Based on the existing 54 demo seat
-records, it proposes 446 additional seat records and completes each existing
-demo concert's assignment count to 500 using proposed category prices. It has
-not been run and must not be executed without explicit approval; it does not
-replace the final team seed file.
-
-Training payments are stored in MySQL to demonstrate the database lifecycle.
-They are **not real transactions**: no payment processor, email, or SMS provider
-is contacted. Concert tickets are non-refundable; the application does not
-create refunds, and existing financial/refund records remain untouched. The
-supplied refund tables/views are retained for schema compatibility and
-historical reporting. The existing delivery table remains part of the schema
-but the application no longer queues email/SMS delivery.
+The **ConcertHub Pay – Test Mode** flow stores mock payments in MySQL.
+Payment is simulated with a mock provider page: no card data is collected
+(BR-07). The result is written to the Payments table as a real provider
+callback would.
+On successful mock payment, the application issues tickets and creates
+simulated delivery records. The Admin refund workflow uses the database's
+refund-eligibility rules and trigger-generated refund number; the application
+does not manually generate receipt or refund numbers. Failed and expired
+payments follow the database lifecycle and do not issue tickets.
 
 ## Validation
 
@@ -250,8 +265,8 @@ python -m compileall -q app tests
 The automated unit tests include QR image round-tripping, PDF page generation,
 and seed-script safety guards; they do not substitute for the live MySQL
 acceptance tests.
-The live database tests require an approved test database and credentials; do
-not run destructive seed or DDL scripts against shared data.
+The live database tests require a separately provisioned test database and
+credentials. Never run destructive DDL or seed scripts against shared data.
 
 With the isolated local MySQL 8 test server running, execute the opt-in live
 suite:
@@ -260,19 +275,16 @@ suite:
 .venv/bin/python tests/mysql_acceptance.py
 ```
 
-It creates uniquely named temporary users, concerts, orders, tickets, and scan
-logs in `concerthub_test_squad18`; it does not create refund rows. Financial
-and admission audit records are intentionally not deleted. This suite is not
-`02_data_seed.sql` and does not replace the Business Owner/seed handoff.
-
-The suite expects the three demo concerts, including an available Balcony seat
-for the live dashboard refresh check. If they are absent, run
-`sql/demo_data.sql` once against the isolated test schema before starting the
-suite.
+It creates temporary users, concerts, orders, tickets, and scan logs in the
+configured isolated test database. Financial and admission audit records may
+be retained. Run only after verifying the `.env` target and required schema.
+The current app account cannot provision `concerthub_lab3_test`; live
+acceptance against the authoritative DDL is pending.
 
 ## Current project inputs
 
-- `sql/01_schema_ddl.sql` — supplied schema, copied without modification; unsafe
-  to execute on a populated database because it drops the named schema.
-- `DD_schema_changes.md` and the Business Owner PDF — source integration rules.
-- `02_data_seed.sql` and `03_business_queries.sql` were not present at handoff.
+- `sql/01_schema_ddl.sql` — the single authoritative 11-table schema.
+- `sql/02_data_seed_aid100.sql` and `sql/03_business_queries_aid100.sql` —
+  supplied 100-seat AID seed and analytical/concurrency queries, for isolated
+  test use only.
+- `DD_schema_changes.md` and the Business Owner report — integration rules.
