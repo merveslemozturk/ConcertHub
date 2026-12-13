@@ -185,17 +185,19 @@ def _draw_ticket_page(
     pdf.setFillColor(pale)
     pdf.roundRect(margin, 91, page_width - 2 * margin, page_height - 270, 12, fill=1, stroke=0)
     details_x = margin + 16
-    details_top = page_height - 184
+    details_top = page_height - 196
     details_width = 184
 
     fields = (
         ("CUSTOMER", order["customer_name"]),
+        ("ORDER ID", order["order_id"]),
         ("SECTION / BLOCK", ticket["block"]),
         ("ROW / SEAT", f"{ticket['row_label']} / {ticket['seat_no']}"),
         ("CATEGORY", ticket["category"]),
         ("PRICE PAID", f"TRY {ticket['price_paid']:,.2f}"),
     )
     for label, value in fields:
+        value_font_size = 8 if label == "ORDER ID" else 10
         pdf.setFillColor(HexColor("#64748b"))
         pdf.setFont(bold_font, 7)
         pdf.drawString(details_x, details_top, label)
@@ -207,7 +209,7 @@ def _draw_ticket_page(
             details_top,
             details_width,
             bold_font,
-            10,
+            value_font_size,
             purple,
         ) - 10
 

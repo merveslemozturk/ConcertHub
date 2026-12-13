@@ -349,6 +349,7 @@ def _render_checkout_summary(pending: dict[str, Any], order: dict[str, Any] | No
         else "Amount unavailable"
     )
     seat_count = int(order.get("seat_count") or len(seat_details))
+    order_id = pending.get("order_id") or order.get("order_id")
 
     with st.container(key="checkout-order-card", border=True):
         image_column, event_column = st.columns([0.85, 1.65], vertical_alignment="center")
@@ -366,6 +367,8 @@ def _render_checkout_summary(pending: dict[str, Any], order: dict[str, Any] | No
                 """,
                 unsafe_allow_html=True,
             )
+            if order_id:
+                st.caption(f"Order ID: {order_id}")
             st.info(
                 "Refund eligibility is calculated by the database "
                 "according to BR-08."
@@ -499,6 +502,32 @@ def _checkout_panel() -> None:
             st.success(
                 "Payment successful. Your tickets are displayed below and available for PDF download (simulation)."
             )
+        order_id = str(pending["order_id"])
+        st.info(
+            f"Your order ID: {order_id}. Save it: you need it, with your email, "
+            "to find your tickets later."
+        )
+        st.code(order_id, language=None)
+        try:
+            channels = set(booking.delivery_channels(order_id))
+            channel_names = [
+                label
+                for channel, label in (("EMAIL", "e-mail"), ("SMS", "SMS"))
+                if channel in channels
+            ]
+            if channel_names:
+                if len(channel_names) == 1:
+                    delivery_channels_text = channel_names[0]
+                else:
+                    delivery_channels_text = (
+                        f"{channel_names[0]} and {channel_names[1]}"
+                    )
+                st.success(
+                    f"Your tickets were sent to your {delivery_channels_text} "
+                    "(simulation). No real e-mail or SMS is sent in this demo version."
+                )
+        except Exception as error:
+            _show_error(error)
         render_ticket_cards(existing_order, "checkout")
         return
 
@@ -513,29 +542,71 @@ def _checkout_panel() -> None:
 
 def _guest_order_lookup() -> None:
     st.subheader("Order and ticket confirmation")
+    search_mode = st.radio(
+        "Find your order using",
+        ("Order ID + Email", "Email + phone number", "Email + ticket number"),
+        horizontal=True,
+        key="guest-order-search-mode",
+        on_change=lambda: st.session_state.pop("guest-order-search-results", None),
+    )
     with st.form("guest_order_lookup"):
-        order_id = st.text_input("Order ID")
         email = st.text_input("Email used for the order")
+        if search_mode == "Order ID + Email":
+            order_id = st.text_input("Order ID")
+        elif search_mode == "Email + phone number":
+            phone = st.text_input("Phone number used for the order")
+        else:
+            serial_no = st.text_input("Ticket number (serial)")
         submitted = st.form_submit_button("Find my order")
     if submitted:
         try:
-            order = booking.guest_order(order_id, email)
-            if not order:
-                st.error("No order matches that order ID and email.")
-                return
-            st.write(
-                f"**{order['concert_title']}** · **{order['order_status']}** · "
-                f"{order['seat_count']} seat(s) · TRY {order['order_total']}"
-            )
-            if order["tickets"]:
-                st.success("Ticket confirmation")
-                render_ticket_cards(order, "lookup")
-            elif order["order_status"] == "PENDING":
-                st.info("Payment is pending. No tickets have been issued.")
+            if search_mode == "Order ID + Email":
+                order_ids = [order_id.strip()] if order_id.strip() else []
+            elif search_mode == "Email + phone number":
+                order_ids = booking.guest_orders_by_phone(email, phone)
             else:
-                st.info("No active tickets are available for this order.")
+                matched_order_id = booking.guest_order_by_ticket(email, serial_no)
+                order_ids = [matched_order_id] if matched_order_id else []
+            orders = [
+                order
+                for matched_order_id in order_ids
+                if (
+                    order := booking.guest_order(matched_order_id, email)
+                ) is not None
+            ]
+            st.session_state["guest-order-search-results"] = orders
         except Exception as error:
             _show_error(error)
+            return
+
+    orders = st.session_state.get("guest-order-search-results")
+    if orders is None:
+        return
+    if not orders:
+        st.error("No order matches the supplied details.")
+        return
+    if len(orders) > 1:
+        order = st.selectbox(
+            "Matching orders",
+            orders,
+            format_func=lambda match: (
+                f"{match['concert_title']} · {match['order_status']} · "
+                f"TRY {match['order_total']}"
+            ),
+        )
+    else:
+        order = orders[0]
+    st.write(
+        f"**{order['concert_title']}** · **{order['order_status']}** · "
+        f"{order['seat_count']} seat(s) · TRY {order['order_total']}"
+    )
+    if order["tickets"]:
+        st.success("Ticket confirmation")
+        render_ticket_cards(order, "lookup")
+    elif order["order_status"] == "PENDING":
+        st.info("Payment is pending. No tickets have been issued.")
+    else:
+        st.info("No active tickets are available for this order.")
 
 
 def _render_analytics(actor: Actor) -> None:
@@ -635,11 +706,41 @@ def _finance_portal(actor: Actor) -> None:
     refresh, _ = st.columns([1, 5])
     if refresh.button("Refresh live data"):
         st.rerun()
-    _render_analytics(actor)
-    try:
-        st.dataframe(pd.DataFrame(analytics.dashboard_data(actor)), width="stretch")
-    except Exception as error:
-        _show_error(error)
+    analytics_tab, orders_tab, deliveries_tab = st.tabs(
+        ["Analytics", "Orders (masked)", "Deliveries (masked)"]
+    )
+    with analytics_tab:
+        _render_analytics(actor)
+        try:
+            st.dataframe(pd.DataFrame(analytics.dashboard_data(actor)), width="stretch")
+        except Exception as error:
+            _show_error(error)
+    with orders_tab:
+        st.caption(
+            "Personal data is masked in line with KVKK. Finance cannot see full "
+            "names, e-mails or phone numbers."
+        )
+        try:
+            st.dataframe(
+                pd.DataFrame(analytics.masked_orders(actor)),
+                width="stretch",
+                hide_index=True,
+            )
+        except Exception as error:
+            _show_error(error)
+    with deliveries_tab:
+        st.caption(
+            "Personal data is masked in line with KVKK. Finance cannot see full "
+            "names, e-mails or phone numbers."
+        )
+        try:
+            st.dataframe(
+                pd.DataFrame(analytics.masked_deliveries(actor)),
+                width="stretch",
+                hide_index=True,
+            )
+        except Exception as error:
+            _show_error(error)
 
 
 def _concert_form(actor: Actor, concert: dict[str, Any] | None = None) -> None:

@@ -30,3 +30,23 @@ def refund_report(actor: Actor) -> list[dict]:
         "event_datetime, paid_amount, hours_until_event, refund_percent, eligible_amount "
         "FROM v_refund_eligibility ORDER BY event_datetime"
     )
+
+
+def masked_orders(actor: Actor, limit: int = 200) -> list[dict]:
+    require_role(actor, "FINANCE", "ADMIN")
+    return fetch_all(
+        "SELECT order_id, concert_id, customer_name_masked, customer_email_masked, "
+        "customer_phone_masked, status, created_at "
+        "FROM v_orders_masked ORDER BY created_at DESC LIMIT %s",
+        (limit,),
+    )
+
+
+def masked_deliveries(actor: Actor, limit: int = 200) -> list[dict]:
+    require_role(actor, "FINANCE", "ADMIN")
+    return fetch_all(
+        "SELECT delivery_id, order_id, channel, destination_masked, status, "
+        "error_message, triggered_by, created_at, sent_at "
+        "FROM v_ticket_deliveries_masked ORDER BY created_at DESC LIMIT %s",
+        (limit,),
+    )

@@ -8,6 +8,7 @@
     --ch-text: #352238;
     --ch-muted: #786b78;
     --ch-border: #efdee6;
+    color-scheme: light;
 }
 
 .stApp {
@@ -762,6 +763,16 @@
 }
 
 .st-key-auth-card [data-testid="stAlert"] p {
+    color: var(--ch-text) !important;
+}
+
+.stApp [data-testid="stAlert"] [data-testid="stMarkdownContainer"],
+.stApp [data-testid="stAlert"] [data-testid="stMarkdownContainer"] *,
+.stApp [data-testid="stMetric"] *,
+.stApp [data-testid="stDataFrame"],
+.stApp [data-testid="stDataFrame"] *,
+.stApp [data-testid="stTabs"] button,
+.stApp [data-testid="stTabs"] button * {
     color: var(--ch-text) !important;
 }
 

@@ -45,6 +45,7 @@ def render_ticket_cards(order: dict[str, Any], key_suffix: str) -> None:
                 )
                 st.write(f"**Category:** {ticket['category']}")
                 st.write(f"**Price:** TRY {ticket['price_paid']:,.2f}")
+                st.write(f"**Order ID:** {order['order_id']}")
                 st.write(f"**Ticket number:** {ticket['serial_no']}")
             with code:
                 st.image(

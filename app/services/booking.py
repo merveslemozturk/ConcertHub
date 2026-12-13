@@ -435,6 +435,37 @@ def guest_order(order_id: str, email: str) -> dict[str, Any] | None:
             cursor.close()
 
 
+def guest_orders_by_phone(email: str, phone: str) -> list[str]:
+    rows = fetch_all(
+        "SELECT order_id FROM Orders "
+        "WHERE customer_email = %s "
+        "AND REPLACE(customer_phone, ' ', '') = %s "
+        "ORDER BY created_at DESC",
+        (email.strip(), phone.replace(" ", "")),
+    )
+    return [str(row["order_id"]) for row in rows]
+
+
+def guest_order_by_ticket(email: str, serial_no: str) -> str | None:
+    row = fetch_one(
+        "SELECT orders.order_id FROM Tickets AS ticket "
+        "JOIN Orders AS orders ON orders.order_id = ticket.order_id "
+        "WHERE orders.customer_email = %s AND ticket.serial_no = %s "
+        "LIMIT 1",
+        (email.strip(), serial_no.strip()),
+    )
+    return str(row["order_id"]) if row else None
+
+
+def delivery_channels(order_id: str) -> list[str]:
+    rows = fetch_all(
+        "SELECT DISTINCT channel FROM TicketDeliveries "
+        "WHERE order_id = %s ORDER BY channel",
+        (order_id,),
+    )
+    return [str(row["channel"]) for row in rows]
+
+
 def mock_payment_details(order_id: str, email: str) -> dict[str, Any] | None:
     """Return customer, seat and payment details for the isolated mock payment page."""
     with connection_scope() as connection:
