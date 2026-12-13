@@ -146,9 +146,12 @@ hold) and the 500-seat limit were also verified there.
 
 - **Customer:** browse concerts, view a colour-coded arena map, reserve up to
   the concert limit, inspect the hold countdown, and retrieve order/ticket
-  confirmation using order ID and email. Arena blocks, seat statuses, row/seat
-  numbers and prices are read from MySQL; users select available seats by
-  clicking them directly.
+  confirmation using Order ID + email, email + phone number, or email + ticket
+  number (an Order ID is not required). After payment the Order ID is shown in
+  the summary, on the ticket card and on every page of the PDF ticket, together
+  with a message that the tickets were sent by e-mail and SMS (simulation).
+  Arena blocks, seat statuses, row/seat numbers and prices are read from MySQL;
+  users select available seats by clicking them directly.
 - **Admin:** manage concerts, seats/prices, orders, and staff activation.
   Block labels select a whole arena section; individual chairs remain selectable.
 - **Admin refunds:** inspect eligible orders using `v_refund_eligibility`,
@@ -162,9 +165,15 @@ hold) and the 500-seat limit were also verified there.
   by an admin.
 - **Finance:** live KPI dashboard and sales, revenue, and refund reports from
   MySQL views.
+  Two extra tabs, *Orders (masked)* and *Deliveries (masked)*, read only from
+  `v_orders_masked` and `v_ticket_deliveries_masked` (KVKK): Finance sees masked
+  names, e-mails and phone numbers and never reads `v_order_summary`.
 - **Gate staff:** validate QR tokens or serial numbers manually, capture a QR
   with the browser camera, upload a QR image, and inspect entry history. Camera
   access depends on browser permission and camera hardware.
+
+The interface uses a light theme configured in `.streamlit/config.toml`, so text
+stays readable regardless of the browser's dark or light setting.
 
 The customer landing page uses the supplied palette, locally stored licensed
 concert photography, and database-backed upcoming events and available seat

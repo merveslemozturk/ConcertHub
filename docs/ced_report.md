@@ -41,7 +41,12 @@ older `concerthub_test_squad18` database as current-schema verification.
 
 The customer portal supports concert discovery, live MySQL seat selection,
 guest checkout, reservation countdown, mock payment, ticket confirmation,
-QR-code display, PDF download, and order lookup. Payment is simulated with a
+QR-code display, PDF download, and order lookup. The Order ID is shown at
+checkout, after payment, on the ticket card and on every PDF page, and a
+message states that the tickets were sent by e-mail and SMS (simulation; no real
+message is sent). A customer can find an order with Order ID + email, email +
+phone number, or email + ticket number; a failed lookup returns one neutral
+message. The interface uses a light theme from `.streamlit/config.toml`. Payment is simulated with a
 mock provider page: no card data is collected (BR-07). The result is written
 to the Payments table as a real provider callback would. Tickets are issued
 only after successful payment.
@@ -108,8 +113,11 @@ supplies seat counts, occupancy inputs, gross/refunded/net revenue, and
 check-in totals. The charts and KPIs are recalculated from those database
 results on refresh. The ADMIN order report reads `v_order_summary`; the ADMIN
 refund eligibility list reads `v_refund_eligibility`; and seat availability
-and status are read from `v_concert_seat_status`. `v_orders_masked` and
-`v_ticket_deliveries_masked` are present for masked customer data access.
+and status are read from `v_concert_seat_status`. The FINANCE
+portal also has *Orders (masked)* and *Deliveries (masked)* tabs that read only
+from `v_orders_masked` and `v_ticket_deliveries_masked` (KVKK) through
+role-checked functions in `app/services/analytics.py`; Finance never reads
+`v_order_summary`.
 
 ## 5. Business Rules and Arena
 
@@ -163,7 +171,7 @@ Not verified in the 2026-12-13 run:
 
 1. `LATE_PAYMENT` refund case and the automatic hold-expiry MySQL event.
 2. `tests/mysql_acceptance.py`; it is locked to port 3307 and was not run on
-   the local port 3306 server (the 21 unit tests pass).
+   the local port 3306 server (the unit tests pass).
 3. `receipt_no` generation was not checked separately, and the 1451 message was
    not shown in the UI (it was reproduced in MySQL Workbench).
 4. Q4-Q6 have no expected tables in the AID report to compare with.
