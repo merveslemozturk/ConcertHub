@@ -4,9 +4,10 @@
 **Squad:** 18  
 **Role:** Client & Endpoint Developer (CED)  
 **Status:** On 2026-12-13, the isolated test database and AID seed were
-successfully installed on local MySQL 8.0.46. The customer home page and one
-successful mock-payment-to-ticket flow were observed; remaining checks are
-listed in Section 7.
+installed on local MySQL 8.0.46 and the application was tested end to end:
+customer purchase, declined payment, delivery resend, refunds, concert
+create/update/delete, the Finance and Gate portals, error 1062 in the UI, and
+the six business queries. Items that were not verified are listed in Section 7.
 
 ## 1. Application and Database
 
@@ -122,9 +123,9 @@ positive-price and seat-status constraints.
 
 ## 6. Validation Status
 
-The verified results and unverified checks are distinguished below.
-Successful database setup and the observed customer payment flow do not prove
-the remaining live acceptance cases or unit-test results.
+The verified results and unverified checks are distinguished below. Full
+evidence with screenshots is in the CED section of the final report and in
+`docs/mysql_test_results.md`.
 
 ### Database exception messages
 
@@ -145,35 +146,38 @@ raw trigger details except the BR identifier and its rule text for 1644.
 
 | Requirement | Implementation evidence | Verification status |
 |---|---|---|
-| Interactive application | Streamlit UI backed by MySQL services and role-gated portals | App opened; home page showed two ON_SALE concerts and 94 available seats |
-| CRUD lifecycle | Concert create/update/cancel/delete (delete subject to tickets and foreign keys); seat create/assign/reprice/activate/archive; customer order creation and Admin order read | Full CRUD acceptance not verified |
-| Database errors | `friendly_database_error` maps 1062, 1451/1452, 3819, and 1644 to the messages above | 1062 and 1451 message demos not verified |
-| Live analytics | Finance dashboard from `v_concert_sales_summary`; order/refund reports from `v_order_summary` and `v_refund_eligibility`; seat status from `v_concert_seat_status` | Six supplied business queries not verified |
-| Payment and tickets | Mock payment, ticket issuance, QR generation, and PDF output | Successful mock payment observed for Acoustic Sessions, block B, row E, seat 6, TRY 500; the page showed “Payment successful (simulation),” a QR ticket, and a PDF download button. Declined payment and `receipt_no` verification remain outstanding |
-| Refund and delivery | `INITIATED` → `SUCCESS`, `LATE_PAYMENT`, simulated delivery records, and Admin **Resend** | `SENT` delivery-row verification, Admin **Resend**, and refund-flow verification remain outstanding |
-| 100-seat AID data | Seed and six business queries are in the repository | DDL and seed setup verified; row counts total 631 and match the AID report. The six queries are not verified |
+| Interactive application | Streamlit UI backed by MySQL services and role-gated portals | Verified: customer, ADMIN, FINANCE and GATE_STAFF portals ran against live MySQL |
+| CRUD lifecycle | Concert create/update/cancel/delete (delete subject to tickets and foreign keys); seat create/assign/reprice/activate/archive; customer order creation and Admin order read | Verified for concerts: a test concert was created, its title updated, and a second test concert deleted through the UI; results confirmed in MySQL. Seat pricing/archive and concert Cancel were not exercised in this run |
+| Database errors | `friendly_database_error` maps 1062, 1451/1452, 3819, and 1644 to the messages above | Verified: 1062 shown as a user-friendly alert in the Staff tab (duplicate email). 1062 and 1451 were also reproduced in MySQL Workbench. The 1451 message was not shown in the UI |
+| Live analytics | Finance dashboard from `v_concert_sales_summary`; order/refund reports from `v_order_summary` and `v_refund_eligibility`; seat status from `v_concert_seat_status` | Verified: Finance figures checked against the seed; the six business queries were run and match the AID report (Q1-Q3 have expected values there) |
+| Payment and tickets | Mock payment, ticket issuance, QR generation, and PDF output | Verified: successful payment issued three tickets with QR codes and a PDF; declined payment set the order to FAILED and released the seats. `receipt_no` generation was not checked separately |
+| Refund and delivery | `INITIATED` -> `SUCCESS`, `LATE_PAYMENT`, simulated delivery records, and Admin **Resend** | Verified: automatic EMAIL/SMS `SENT` rows, Admin Resend (`triggered_by` set), and two refunds completed with generated `refund_no`. The `LATE_PAYMENT` case was not tested |
+| 100-seat AID data | Seed and six business queries are in the repository | Verified: row counts total 631 and match the AID report; reservation concurrency (error 1644, no partial hold) and the 500-seat limit were tested |
 
-The earlier `docs/mysql_test_results.md` records a prior acceptance run against
-an older test schema. It is historical evidence only, not proof that the
-current authoritative DDL or AID seed has passed live MySQL acceptance.
+`docs/mysql_test_results.md` records the 2026-12-13 run against the current
+DDL and AID seed. Its section on the older test schema is historical only.
 
 ## 7. Remaining Work
 
-1. Verify declined mock payment, `receipt_no` generation, and `SENT`
-   `TicketDeliveries` rows.
-2. Verify Admin **Resend** and refund flows.
-3. Replace or provision usable staff credentials; the four AID-seeded staff
-   password hashes are placeholders and cannot be used to sign in.
-   `scripts/seed_demo_staff.py` accepts only `127.0.0.1:3307`.
-4. Run the six business queries and compare their output with the AID report.
-5. Test reservation concurrency and the 500-seat limit.
-6. Demonstrate the 1062 and 1451 error messages, run the unit tests, and
-   verify the Workbench connection.
-7. Capture sanitized screenshots for the final report.
+Not verified in the 2026-12-13 run:
+
+1. `LATE_PAYMENT` refund case and the automatic hold-expiry MySQL event.
+2. `tests/mysql_acceptance.py`; it is locked to port 3307 and was not run on
+   the local port 3306 server (the 21 unit tests pass).
+3. `receipt_no` generation was not checked separately, and the 1451 message was
+   not shown in the UI (it was reproduced in MySQL Workbench).
+4. Q4-Q6 have no expected tables in the AID report to compare with.
+
+Demo staff accounts are created locally with `scripts/seed_demo_staff.py`
+(it accepts only `127.0.0.1:3307`; the port can be overridden in a local
+session). The four AID-seeded staff password hashes are placeholders and cannot
+be used to sign in. No passwords are stored in the repository.
 
 ## 8. Individual AI Audit Reflection
 
-**Pending:** Complete this paragraph after the final AI audit and live
-acceptance. The reflection should describe the CED role's verified work and
-limitations without presenting simulated payment/delivery as real services or
-unexecuted database tests as passing.
+The CED reflection on the AI audit is written in the CED section of the final
+report. In short: the audit's points on payment verification and permissions
+apply because payment is a test-mode simulation and the test setup uses one
+MySQL account; the application checks the user's role in each service
+function, and `friendly_database_error` handles the database errors. Checks
+listed in Section 7 were not executed and are not presented as passing.
