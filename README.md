@@ -99,9 +99,9 @@ application behavior are recorded in `docs/mysql_test_results.md`.
 
 ### MySQL Workbench connection
 
-Workbench 26.10.0 is installed. Its GUI connection profile has **not yet been
-created or verified**. The latest DDL and AID seed are installed in the
-isolated test target; to create a Workbench profile for it:
+A Workbench profile (`ConcertHub Local`, 127.0.0.1:3306, schema
+`concerthub_lab3_test`) was created and verified on 2026-12-13 with MySQL
+8.0.46. To create the same profile for your own isolated test target:
 
 1. Open MySQL Workbench. On the home screen, choose the **+** beside
    **MySQL Connections**.
@@ -137,8 +137,10 @@ DDL's 500-seat maximum. It includes order, payment, ticket, delivery, refund,
 and scan examples. It was successfully loaded into the isolated test target
 on 2026-12-13; its row counts match the AID report. It contains synthetic
 fixed records and is not idempotent: never run it against a populated
-database. The six analytical queries and concurrency procedure have not yet
-been verified against this target.
+database. On 2026-12-13 the six analytical queries were run against this
+target and the results are recorded in `docs/mysql_test_results.md`. The
+concurrency test (`sp_aid_hold_two_seats`, error 1644 / BR-17, no partial
+hold) and the 500-seat limit were also verified there.
 
 ## Portals
 
@@ -199,9 +201,10 @@ confirmation flag, hashes generated passwords with bcrypt, and never updates
 existing accounts. It is not a production or final seed file.
 
 The four staff accounts in the AID seed have placeholder password hashes and
-cannot sign in. `scripts/seed_demo_staff.py` accepts only
-`127.0.0.1:3307/concerthub_lab3_test`; it does not support a MySQL server on a
-different port.
+cannot sign in, so create demo staff accounts before using the staff portals.
+`scripts/seed_demo_staff.py` accepts only `127.0.0.1:3307/concerthub_lab3_test`
+by default. If your MySQL server uses the default port 3306, run it with a
+port override instead (see below).
 
 First verify that `.env` targets the isolated local test server, then run:
 
@@ -216,9 +219,22 @@ passwords are not recoverable through this script. If the script refuses its
 target check, stop and inspect `.env`; do not weaken the guard or point it at
 another database.
 
+**If your MySQL server runs on port 3306** (the MySQL default), set
+`MYSQL_PORT=3306` in `.env` and run this from the project root instead; it
+overrides only the port guard and keeps every other safety check:
+
+```bash
+.venv/bin/python -c "import sys; sys.path.insert(0,'.'); import scripts.seed_demo_staff as m; m.TARGET_PORT=3306; [print(r,e,p) for e,r,p in m.seed_demo_staff()]"
+```
+
+This creates `demo-admin@example.test` (ADMIN), `demo-finance@example.test`
+(FINANCE) and `demo-gate@example.test` (GATE_STAFF) and prints a random
+password for each, once. On 2026-12-13 signing in as the ADMIN demo account
+was verified with these accounts.
+
 Never include the printed passwords in source control, screenshots, or reports.
 The AID seed's placeholder staff hashes are separate from passwords generated
-by this optional script; no successful staff sign-in is claimed.
+by this optional script.
 
 ### Digital tickets and QR scanning
 
